@@ -1,0 +1,38 @@
+{
+  "schema_version": 5,
+  "elbow": {
+    "port": 0,
+    "label": "CH0 - Vươn Dài Ra",
+    "min": 102,
+    "max": 512,
+    "adjust": 0,
+    "reverse": false,
+    "min_deg": 0,
+    "max_deg": 180,
+    "default_deg": 0
+  },
+  "shoulder": {
+    "port": 1,
+    "label": "CH1 - Chiều Cao",
+    "min": 102,
+    "max": 512,
+    "adjust": 0,
+    "reverse": false,
+    "min_deg": 0,
+    "max_deg": 180,
+    "default_deg": 0
+  },
+  "gripper": {
+    "port": 2,
+    "label": "CH2 - Mỏ Kẹp",
+    "min": 102,
+    "max": 512,
+    "adjust": 0,
+    "reverse": false,
+    "min_deg": 0,
+    "max_deg": 180,
+    "default_deg": 90,
+    "grip_hold_ticks": 5,
+    "continuous_360": false
+  }
+}

@@ -1,0 +1,10 @@
+{
+    "linear_speed_mps": 0.4,
+    "turn_90_duration_s": 0.9,
+    "drive_pwm": 45,
+    "turn_pwm": 45,
+    "stop_settle_delay_s": 0.35,
+    "yard_width_m": 3.0,
+    "yard_height_m": 3.0,
+    "qr_camera_enabled": false
+}

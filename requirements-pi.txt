@@ -1,0 +1,5 @@
+# Dependencies bổ sung khi chạy trên phần cứng thật Raspberry Pi 4B
+-r requirements.txt
+RPi.GPIO>=0.7.1
+smbus2>=0.4.3
+luma.oled>=3.13.0

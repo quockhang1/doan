@@ -1,0 +1,52 @@
+# Python & Virtual Environments
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Editor & Local History
+.history/
+.vscode/
+.idea/
+*.log
+
+# Runtime DB & Secrets (NEVER commit API keys!)
+warehouse.db
+*.db
+.env
+backend/agent_config.json
+pi_camera_test.jpg
+
+# Unrelated Study Material / Report / Slide / KiCad / Gerber Artifacts
+On_tap_IOT_2026_*
+*.docx
+*.pptx
+*.pdf
+*.svg
+*.zip
+fig_*.png
+ppt_*.png
+PL2_*
+pl2_extracted.txt
+KLTN_*
+SoDo_*
+drc_report.txt
+Mo_SoDo_KiCad.bat
+assemble_report.py
+build_kltn_pptx.py
+create_all_diagrams.py
+generate_chapter3_data.py
+generate_chapter4_5_data.py
+generate_kicad_pcb.py
+generate_kicad_project.py
+generate_pcb_block_diagram.py
+generate_pinout_word.py
+generate_report_data.py
+test_env.py
+khang/
+khangtuan/
+KiCad/
+Gerber_*/
+Robot_KhoMini_Schematic*
