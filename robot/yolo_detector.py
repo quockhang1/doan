@@ -15,6 +15,7 @@ cell phone (Điện thoại), laptop, chair, backpack, book, scissors, etc.
 """
 
 import os
+import json
 import time
 import threading
 import numpy as np
@@ -34,9 +35,21 @@ except Exception:
 
 
 MODELS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models")
+DEFAULT_OIV7_ONNX_PATH = os.path.join(MODELS_DIR, "yolov8n_oiv7_320.onnx")
+DEFAULT_OIV7_CLASSES_PATH = os.path.join(MODELS_DIR, "yolov8n_oiv7_classes.json")
 DEFAULT_ONNX_PATH = os.path.join(MODELS_DIR, "yolov8n.onnx")
 DEFAULT_PT_PATH = os.path.join(MODELS_DIR, "yolov8n.pt")
 ROOT_PT_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "yolov8n.pt")
+
+# Open Images V7 graspable box / package classes (priority targets for robotic arm)
+OIV7_BOX_CLASSES = {
+    62: ("box", "Hộp hàng", "Hop hang"),
+    130: ("container", "Hộp đựng", "Hop dung"),
+    535: ("tin can", "Hộp trụ", "Hop tru"),
+    57: ("bottle", "Chai hàng", "Chai hang"),
+    503: ("suitcase", "Hộp lớn", "Hop lon"),
+    66: ("briefcase", "Hộp xách", "Hop xach"),
+}
 
 # Standard 80 COCO classes in exact YOLOv8 index order
 COCO_CLASSES = [
@@ -125,35 +138,67 @@ BOX_PALETTE = [
 class YoloV8Detector:
     """Thread-safe YOLOv8n object detector with OpenCV ONNX + Ultralytics support."""
 
-    def __init__(self, conf_threshold=0.35, iou_threshold=0.45, input_size=320):
+    def __init__(self, conf_threshold=0.28, iou_threshold=0.45, input_size=320, box_only=True):
         self.conf_threshold = float(conf_threshold)
         self.iou_threshold = float(iou_threshold)
         self.input_size = int(input_size)
+        self.box_only = bool(box_only)
         self.lock = threading.Lock()
 
         self.backend = "UNINITIALIZED"
+        self.model_mode = "COCO"  # "OIV7_BOX" or "COCO"
+        self.oiv7_names = {}
         self.model_path = None
         self.init_error = None
         self.cv_net = None
         self.ultra_model = None
 
         self.last_detections = []
+        self.last_grasp_target = None
         self.last_inference_ms = 0.0
         self.last_scan_time = 0.0
 
     def ensure_loaded(self) -> bool:
-        """Lazy-loads YOLOv8 model on first scan to keep server startup instant."""
+        """Lazy-loads lightweight ONNX detector (prefers YOLOv8n-OIV7 for Box detection)."""
         with self.lock:
             if self.cv_net is not None or self.ultra_model is not None:
                 return True
 
-            # 1. Prefer OpenCV DNN ONNX (zero PyTorch needed — ideal for Raspberry Pi 4B)
+            if HAS_CV2:
+                try:
+                    cv2.setNumThreads(4)
+                except Exception:
+                    pass
+
+            # 1. Prefer YOLOv8n-OIV7 320x320 ONNX (trained on Open Images V7 with native 'Box' class)
+            if HAS_CV2 and os.path.exists(DEFAULT_OIV7_ONNX_PATH):
+                try:
+                    if os.path.exists(DEFAULT_OIV7_CLASSES_PATH):
+                        with open(DEFAULT_OIV7_CLASSES_PATH, "r", encoding="utf-8") as f:
+                            raw_names = json.load(f)
+                            self.oiv7_names = {int(k): str(v) for k, v in raw_names.items()}
+                    net = cv2.dnn.readNetFromONNX(DEFAULT_OIV7_ONNX_PATH)
+                    net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
+                    net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
+                    self.cv_net = net
+                    self.model_mode = "OIV7_BOX"
+                    self.backend = "YOLOv8n-OIV7-Box (ONNX)"
+                    self.model_path = DEFAULT_OIV7_ONNX_PATH
+                    self.init_error = None
+                    print(f"[YOLO] Loaded lightweight Box Detector (OIV7 ONNX 320x320): {DEFAULT_OIV7_ONNX_PATH}")
+                    return True
+                except Exception as e:
+                    self.init_error = f"OIV7 ONNX load error: {e}"
+                    print(f"[YOLO] OIV7 ONNX load failed, falling back to COCO: {e}")
+
+            # 2. Fallback to OpenCV DNN COCO ONNX
             if HAS_CV2 and os.path.exists(DEFAULT_ONNX_PATH):
                 try:
                     net = cv2.dnn.readNetFromONNX(DEFAULT_ONNX_PATH)
                     net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
                     net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
                     self.cv_net = net
+                    self.model_mode = "COCO"
                     self.backend = "YOLOv8n-ONNX (OpenCV)"
                     self.model_path = DEFAULT_ONNX_PATH
                     self.init_error = None
@@ -163,13 +208,14 @@ class YoloV8Detector:
                     self.init_error = f"ONNX load error: {e}"
                     print(f"[YOLO] OpenCV ONNX load failed: {e}")
 
-            # 2. Fallback to Ultralytics PyTorch YOLOv8n
+            # 3. Fallback to Ultralytics PyTorch YOLOv8n
             if HAS_ULTRALYTICS and UltralyticsYOLO is not None:
                 try:
                     pt_path = DEFAULT_PT_PATH if os.path.exists(DEFAULT_PT_PATH) else (
                         ROOT_PT_PATH if os.path.exists(ROOT_PT_PATH) else "yolov8n.pt"
                     )
                     self.ultra_model = UltralyticsYOLO(pt_path)
+                    self.model_mode = "COCO"
                     self.backend = "YOLOv8n (Ultralytics)"
                     self.model_path = pt_path
                     self.init_error = None
@@ -181,7 +227,7 @@ class YoloV8Detector:
 
             self.backend = "OFFLINE"
             if not self.init_error:
-                self.init_error = "Chưa có file robot/models/yolov8n.onnx hoặc thư viện ultralytics."
+                self.init_error = "Chưa có file model nhận diện trong robot/models/."
             return False
 
     def set_confidence(self, conf: float):
@@ -207,15 +253,24 @@ class YoloV8Detector:
         self.cv_net.setInput(blob)
         outputs = self.cv_net.forward()
 
-        # YOLOv8 ONNX output shape: (1, 84, N) -> transpose to (N, 84)
+        # YOLOv8 ONNX output shape: (1, 4+C, N) -> transpose to (N, 4+C)
         preds = np.squeeze(outputs)
         if preds.ndim == 2 and preds.shape[0] < preds.shape[1]:
             preds = preds.T
 
         boxes_xywh = preds[:, :4]
         class_scores = preds[:, 4:]
-        class_ids = np.argmax(class_scores, axis=1)
-        confidences = class_scores[np.arange(len(preds)), class_ids]
+
+        if self.model_mode == "OIV7_BOX" and self.box_only:
+            # Fast targeted extraction: only score graspable box/package classes
+            target_ids = list(OIV7_BOX_CLASSES.keys())
+            sub_scores = class_scores[:, target_ids]
+            local_best = np.argmax(sub_scores, axis=1)
+            confidences = sub_scores[np.arange(len(preds)), local_best]
+            class_ids = np.array([target_ids[idx] for idx in local_best], dtype=np.int32)
+        else:
+            class_ids = np.argmax(class_scores, axis=1)
+            confidences = class_scores[np.arange(len(preds)), class_ids]
 
         mask = confidences >= conf_thresh
         boxes_xywh = boxes_xywh[mask]
@@ -255,18 +310,47 @@ class YoloV8Detector:
             for i in np.array(idxs).flatten():
                 bx, by, bw, bh = nms_boxes[i]
                 cid = nms_cids[i]
-                en_label = COCO_CLASSES[cid] if 0 <= cid < len(COCO_CLASSES) else f"class_{cid}"
-                vi_label, ascii_label = COCO_VI.get(en_label, (en_label.title(), en_label.title()))
+                if self.model_mode == "OIV7_BOX":
+                    if cid in OIV7_BOX_CLASSES:
+                        en_label, vi_label, ascii_label = OIV7_BOX_CLASSES[cid]
+                    else:
+                        en_label = self.oiv7_names.get(cid, f"class_{cid}")
+                        vi_label, ascii_label = en_label, en_label
+                else:
+                    en_label = COCO_CLASSES[cid] if 0 <= cid < len(COCO_CLASSES) else f"class_{cid}"
+                    vi_label, ascii_label = COCO_VI.get(en_label, (en_label.title(), en_label.title()))
+
+                cx_px = int(bx + bw / 2)
+                cy_px = int(by + bh / 2)
+                dx_norm = round((cx_px - (w0 / 2.0)) / max(1.0, (w0 / 2.0)), 3)
+                area_ratio = round((bw * bh) / max(1.0, float(w0 * h0)), 4)
+                if abs(dx_norm) <= 0.14:
+                    alignment = "CENTERED"
+                    guidance_vi = "Thẳng tâm — sẵn sàng gắp"
+                elif dx_norm < -0.14:
+                    alignment = "LEFT"
+                    guidance_vi = "Hộp lệch trái — xoay nhẹ sang trái"
+                else:
+                    alignment = "RIGHT"
+                    guidance_vi = "Hộp lệch phải — xoay nhẹ sang phải"
+
                 detections.append({
                     "class_id": cid,
                     "label": en_label,
                     "label_vi": vi_label,
                     "label_ascii": ascii_label,
+                    "is_box": (cid == 62) if self.model_mode == "OIV7_BOX" else (en_label == "suitcase"),
                     "confidence": round(nms_scores[i], 3),
-                    "bbox": [bx, by, bx + bw, by + bh]
+                    "bbox": [bx, by, bx + bw, by + bh],
+                    "center": [cx_px, cy_px],
+                    "dx_norm": dx_norm,
+                    "area_ratio": area_ratio,
+                    "alignment": alignment,
+                    "guidance_vi": guidance_vi,
                 })
 
-        detections.sort(key=lambda d: d["confidence"], reverse=True)
+        # Prioritize actual 'Box' (class 62) and larger/confident targets for grasping
+        detections.sort(key=lambda d: (1 if d.get("is_box") else 0, d["confidence"]), reverse=True)
         return detections
 
     def _detect_ultralytics(self, frame_bgr, conf_thresh):
@@ -317,23 +401,35 @@ class YoloV8Detector:
                 dets = []
             self.last_inference_ms = round((time.perf_counter() - t0) * 1000.0, 1)
             self.last_detections = dets
+            self.last_grasp_target = dets[0] if dets else None
             self.last_scan_time = time.time()
             return list(dets)
 
     def draw_detections(self, frame_bgr, detections):
-        """Draws clean bounding boxes and ASCII Vietnamese+English labels onto a copy of frame_bgr."""
+        """Draws clean bounding boxes and grasp center target marker onto a copy of frame_bgr."""
         if not HAS_CV2 or frame_bgr is None:
             return frame_bgr
         out = frame_bgr.copy()
-        for det in detections:
+        h, w = out.shape[:2]
+
+        # Subtle center alignment line for gripper targeting
+        if detections:
+            cv2.line(out, (w // 2, 0), (w // 2, h), (203, 213, 225), 1, cv2.LINE_AA)
+
+        for idx, det in enumerate(detections):
             x1, y1, x2, y2 = det["bbox"]
-            cid = det.get("class_id", 0)
-            color = BOX_PALETTE[cid % len(BOX_PALETTE)]
+            is_primary = (idx == 0)
+            color = (105, 150, 5) if is_primary else BOX_PALETTE[det.get("class_id", 0) % len(BOX_PALETTE)]
             pct = int(round(det["confidence"] * 100))
-            lbl = det.get("label_ascii") or det.get("label", "obj")
+            lbl = det.get("label_ascii") or det.get("label", "Hop")
             text = f"{lbl} {pct}%"
 
             cv2.rectangle(out, (x1, y1), (x2, y2), color, 2)
+            if is_primary and "center" in det:
+                cx, cy = det["center"]
+                cv2.circle(out, (cx, cy), 5, color, -1)
+                cv2.circle(out, (cx, cy), 10, color, 1, cv2.LINE_AA)
+
             (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 2)
             ty = max(th + 8, y1)
             cv2.rectangle(out, (x1, ty - th - 8), (x1 + tw + 8, ty), color, -1)
@@ -341,30 +437,35 @@ class YoloV8Detector:
         return out
 
     def summarize_vietnamese(self, detections):
-        """Returns a concise Vietnamese summary string of detected objects."""
+        """Returns a concise plain-Vietnamese summary string of detected boxes."""
         if not detections:
-            return "Không phát hiện vật thể nào trong khung hình."
+            return "Chưa thấy hộp hàng nào trước camera."
+        top = detections[0]
+        guidance = top.get("guidance_vi", "")
         counts = {}
-        best_conf = {}
         for d in detections:
             k = d["label_vi"]
             counts[k] = counts.get(k, 0) + 1
-            best_conf[k] = max(best_conf.get(k, 0.0), d["confidence"])
-        parts = [f"• {name}: {cnt} (độ tin cậy {int(round(best_conf[name]*100))}%)" for name, cnt in counts.items()]
-        return f"Phát hiện {len(detections)} vật thể ({self.backend}, {self.last_inference_ms}ms):\n" + "\n".join(parts)
+        parts = [f"{cnt} {name.lower()}" for name, cnt in counts.items()]
+        summary = f"Đang thấy {', '.join(parts)}."
+        if guidance:
+            summary += f" {guidance}."
+        return summary
 
     def get_status(self):
         return {
             "ready": self.cv_net is not None or self.ultra_model is not None,
             "backend": self.backend,
+            "model_mode": self.model_mode,
             "model_path": self.model_path,
             "conf_threshold": self.conf_threshold,
             "input_size": self.input_size,
             "last_inference_ms": self.last_inference_ms,
             "last_count": len(self.last_detections),
             "detections": list(self.last_detections),
+            "grasp_target": self.last_grasp_target,
             "init_error": self.init_error,
         }
 
 
-yolo_detector = YoloV8Detector(conf_threshold=0.35, iou_threshold=0.45, input_size=320)
+yolo_detector = YoloV8Detector(conf_threshold=0.28, iou_threshold=0.45, input_size=320, box_only=True)

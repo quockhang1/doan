@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="grid-2">
+    <div class="card">
+        <div class="card-header" style="margin-bottom: 10px;">
+            <h3 class="card-title">Xuất nhập kho</h3>
+            <button class="btn btn-secondary btn-sm" onclick="loadHistory()">Làm mới</button>
+        </div>
+        <div id="inventory-history-list" class="timeline-list">
+            <div class="empty-state"><p>Đang tải lịch sử...</p></div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header" style="margin-bottom: 10px;">
+            <h3 class="card-title">Chuyến đi của Robot</h3>
+        </div>
+        <div id="mission-history-list" class="timeline-list">
+            <div class="empty-state"><p>Đang tải danh sách chuyến đi...</p></div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadHistory() {
+    try {
+        const [logRes, missionRes] = await Promise.all([
+            AppUI.request('/api/logs'),
+            AppUI.request('/api/missions')
+        ]);
+
+        const logs = logRes.logs || [];
+        const logContainer = document.getElementById('inventory-history-list');
+        if (!logs.length) {
+            logContainer.innerHTML = `<div class="empty-state"><p>Chưa có giao dịch xuất nhập hàng nào được ghi nhận.</p></div>`;
+        } else {
+            logContainer.innerHTML = logs.map(l => {
+                const actionLabel = l.action_type === 'PICKUP' ? 'Lấy hàng khỏi kho' : 'Cập nhật kho';
+                const qtyPart = l.quantity_change ? ` (${Math.abs(l.quantity_change)} món)` : '';
+                return `
+                    <div class="timeline-item">
+                        <div>
+                            <div class="timeline-title">${actionLabel}: ${l.item_name || 'Sản phẩm'}${qtyPart}</div>
+                            <div class="timeline-sub">${AppUI.cleanMessage(l.note || 'Đã lưu vào sổ kho.')}</div>
+                        </div>
+                        <div class="timeline-time">${AppUI.formatTime(l.timestamp)}</div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        const missions = missionRes.missions || [];
+        const missionContainer = document.getElementById('mission-history-list');
+        if (!missions.length) {
+            missionContainer.innerHTML = `<div class="empty-state"><p>Robot chưa thực hiện chuyến lấy hàng nào.</p></div>`;
+        } else {
+            missionContainer.innerHTML = missions.map(m => {
+                const st = AppUI.friendlyStatus(m.status);
+                const badgeClass = st.dot === 'ready' ? 'badge-green' : st.dot === 'busy' ? 'badge-amber' : 'badge-red';
+                const target = AppUI.friendlyLocation(m.goal_wp || m.warehouse_code);
+                return `
+                    <div class="timeline-item">
+                        <div>
+                            <div class="timeline-title">Đi tới ${target} ${m.item_name ? `— ${m.item_name}` : ''}</div>
+                            <div class="timeline-sub" style="margin-top: 6px;"><span class="badge ${badgeClass}">${st.text}</span></div>
+                        </div>
+                        <div class="timeline-time">${AppUI.formatTime(m.created_at || m.timestamp)}</div>
+                    </div>
+                `;
+            }).join('');
+        }
+    } catch (e) {
+        AppUI.notify('Không thể tải lịch sử hoạt động lúc này.', 'error');
+    }
+}
+
+document.addEventListener('DOMContentLoaded', loadHistory);
+</script>
+{% endblock %}

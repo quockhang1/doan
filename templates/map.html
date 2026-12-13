@@ -1,0 +1,160 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="split-layout">
+    <div class="card" style="padding: 18px;">
+        <div class="card-header" style="margin-bottom: 12px;">
+            <h3 class="card-title">Sơ đồ kho</h3>
+            <span class="badge badge-blue" id="map-robot-badge">Đang ở Kho D</span>
+        </div>
+        <div class="map-canvas-box" style="padding: 8px;">
+            <canvas id="warehouse-map-canvas"></canvas>
+        </div>
+    </div>
+
+    <div class="card" style="padding: 20px;">
+        <h3 class="card-title" style="margin-bottom: 14px;">Chọn đường đi</h3>
+
+        <div class="form-group">
+            <label class="form-label" for="route-start">Đi từ</label>
+            <select id="route-start" class="form-select" onchange="previewRoute()">
+                <option value="WP_KHO_D" selected>Kho D</option>
+                <option value="WP_KHO_A">Kho A</option>
+                <option value="WP_KHO_B">Kho B</option>
+                <option value="WP_KHO_C">Kho C</option>
+            </select>
+        </div>
+
+        <div class="form-group">
+            <label class="form-label" for="route-goal">Đến</label>
+            <select id="route-goal" class="form-select" onchange="previewRoute()">
+                <option value="WP_KHO_A" selected>Kho A</option>
+                <option value="WP_KHO_B">Kho B</option>
+                <option value="WP_KHO_C">Kho C</option>
+                <option value="WP_KHO_D">Kho D</option>
+            </select>
+        </div>
+
+        <div id="route-summary-box" style="background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 14px; font-size: 13.5px; color: var(--text-secondary);">
+            Kho D → Kho A
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 8px;">
+            <button class="btn btn-primary" onclick="startRobotJourney()">Chạy ngay</button>
+            <button class="btn btn-secondary" onclick="startWarehousePatrol()">Tuần tra 4 kho</button>
+            <button class="btn btn-danger-soft" onclick="emergencyStopAll()">Dừng xe</button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/map_renderer.js"></script>
+<script>
+let mapCanvas = null;
+
+async function initMapPage() {
+    mapCanvas = new WarehouseMapCanvas('warehouse-map-canvas');
+    mapCanvas.setOnStationClick((stationId, code) => {
+        const goalSelect = document.getElementById('route-goal');
+        if (goalSelect && goalSelect.value !== stationId) {
+            goalSelect.value = stationId;
+            previewRoute();
+            AppUI.notify(`Đã chọn điểm đến: Kho ${code}.`, 'info');
+        }
+    });
+
+    try {
+        const wpRes = await AppUI.request('/api/map/waypoints');
+        mapCanvas.setGraphData(wpRes.nodes, wpRes.edges);
+        await previewRoute();
+        await syncRobotOnMap();
+        setInterval(syncRobotOnMap, 2500);
+    } catch (e) {
+        AppUI.notify('Không thể tải sơ đồ kho lúc này.', 'error');
+    }
+}
+
+async function previewRoute() {
+    const start = document.getElementById('route-start').value;
+    const goal = document.getElementById('route-goal').value;
+    const summaryBox = document.getElementById('route-summary-box');
+
+    if (start === goal) {
+        if (mapCanvas) mapCanvas.setActivePath([]);
+        summaryBox.textContent = 'Hãy chọn điểm đến khác với điểm xuất phát.';
+        return;
+    }
+
+    try {
+        const res = await AppUI.request(`/api/map/route?start=${encodeURIComponent(start)}&goal=${encodeURIComponent(goal)}`);
+        if (!res.success) {
+            summaryBox.textContent = 'Chưa tìm thấy đường đi phù hợp.';
+            return;
+        }
+        if (mapCanvas) {
+            mapCanvas.setActivePath(res.path_coords || [], res.physical_actions || []);
+        }
+        const stops = (res.path_ids || []).map(id => AppUI.friendlyLocation(id));
+        const uniqueStops = stops.filter((v, i, a) => i === 0 || a[i - 1] !== v);
+        const dist = res.total_distance_m ? ` • ${Number(res.total_distance_m).toFixed(1)} m` : '';
+        summaryBox.textContent = `${uniqueStops.join(' → ')}${dist}`;
+    } catch (e) {
+        summaryBox.textContent = 'Chưa thể tính đường đi.';
+    }
+}
+
+async function startRobotJourney() {
+    const start = document.getElementById('route-start').value;
+    const goal = document.getElementById('route-goal').value;
+    if (start === goal) {
+        AppUI.notify('Vui lòng chọn hai kho khác nhau.', 'warning');
+        return;
+    }
+    try {
+        await AppUI.request('/api/kinematics/execute_route', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                start_wp: start,
+                goal_wp: goal,
+                stations: [start, goal]
+            })
+        });
+        AppUI.notify(`Robot đang đi từ ${AppUI.friendlyLocation(start)} đến ${AppUI.friendlyLocation(goal)}.`, 'success');
+        AppUI.refreshGlobalStatus();
+    } catch (e) {
+        AppUI.notify(e.message, 'error');
+    }
+}
+
+async function startWarehousePatrol() {
+    try {
+        await AppUI.request('/api/patrol/start', { method: 'POST' });
+        AppUI.notify('Robot đang bắt đầu tuần tra cả 4 kho.', 'success');
+        AppUI.refreshGlobalStatus();
+    } catch (e) {
+        AppUI.notify(e.message, 'warning');
+    }
+}
+
+async function syncRobotOnMap() {
+    try {
+        const res = await fetch('/api/missions/active');
+        if (!res.ok) return;
+        const payload = await res.json();
+        const t = payload.data && payload.data.telemetry ? payload.data.telemetry : {};
+        const loc = AppUI.friendlyLocation(t.current_node);
+        const badge = document.getElementById('map-robot-badge');
+        if (badge) badge.textContent = `Đang ở ${loc}`;
+        if (mapCanvas && typeof t.x === 'number' && typeof t.y === 'number') {
+            mapCanvas.setRobotPosition(t.x, t.y, t.heading_angle || 0);
+        }
+    } catch (e) {
+        // Silent
+    }
+}
+
+document.addEventListener('DOMContentLoaded', initMapPage);
+</script>
+{% endblock %}

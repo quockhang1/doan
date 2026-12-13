@@ -64,11 +64,15 @@ class RobotCamera:
         self.last_qr_time = 0
         self.yolo_live_enabled = False
         self.ai_stream_viewers = 0
+        self.stream_viewers = 0
+        self._hw_lock = threading.Lock()
+        self._idle_timer = None
         self.is_running = False
         self.thread = None
         self.yolo_thread = None
 
-        self._init_hardware()
+        # Lazy hardware initialization: camera only opens when a viewer connects
+        self.backend = "IDLE"
 
     def _init_hardware(self):
         """Attempts to initialize Picamera2 or OpenCV capture."""
@@ -139,6 +143,44 @@ class RobotCamera:
             pass
 
 
+    def acquire_viewer(self):
+        """Increment active viewer count and start camera hardware on demand."""
+        with self._hw_lock:
+            if self._idle_timer is not None:
+                self._idle_timer.cancel()
+                self._idle_timer = None
+            self.stream_viewers += 1
+            if not self.is_running:
+                self._init_hardware()
+                self.start()
+
+    def release_viewer(self):
+        """Decrement active viewer count and release camera shortly after last viewer leaves."""
+        with self._hw_lock:
+            self.stream_viewers = max(0, self.stream_viewers - 1)
+            if self.stream_viewers == 0:
+                if self._idle_timer is not None:
+                    self._idle_timer.cancel()
+                self._idle_timer = threading.Timer(0.6, self._stop_if_idle)
+                self._idle_timer.daemon = True
+                self._idle_timer.start()
+
+    def _stop_if_idle(self):
+        with self._hw_lock:
+            self._idle_timer = None
+            if self.stream_viewers == 0:
+                self.stop()
+
+    def force_stop(self):
+        """Immediately stop camera and release hardware (e.g., when user switches tab/page)."""
+        with self._hw_lock:
+            if self._idle_timer is not None:
+                self._idle_timer.cancel()
+                self._idle_timer = None
+            self.stream_viewers = 0
+            self.ai_stream_viewers = 0
+            self.stop()
+
     def start(self):
         """Starts background frame grabber thread and on-demand YOLO worker thread."""
         if self.is_running:
@@ -152,8 +194,9 @@ class RobotCamera:
     def stop(self):
         """Stops camera and releases resources."""
         self.is_running = False
-        if self.thread and self.thread.is_alive():
+        if self.thread and self.thread.is_alive() and threading.current_thread() != self.thread:
             self.thread.join(timeout=1.0)
+        self.thread = None
 
         if self.picam2:
             try:
@@ -169,6 +212,11 @@ class RobotCamera:
             except Exception:
                 pass
             self.cv_cap = None
+
+        self.backend = "IDLE"
+        with self.lock:
+            self.last_frame_bytes = None
+            self.last_ai_frame_bytes = None
 
     def _capture_loop(self):
         """Continuously grabs frames, runs QR detection, and encodes to JPEG."""
@@ -314,6 +362,7 @@ class RobotCamera:
 
     def generate_mjpeg_stream(self):
         """Generator yielding MJPEG multipart stream for web browser <img>."""
+        self.acquire_viewer()
         try:
             while self.is_running:
                 frame_bytes = self.get_frame_bytes()
@@ -323,6 +372,8 @@ class RobotCamera:
                 time.sleep(0.05)  # 20 FPS is smooth, reliable, and prevents network saturation
         except (GeneratorExit, ConnectionResetError, BrokenPipeError):
             pass
+        finally:
+            self.release_viewer()
 
     def _yolo_loop(self):
         """On-demand background YOLOv8 loop (runs only when Camera AI live scan is active)."""
@@ -343,9 +394,6 @@ class RobotCamera:
                 try:
                     dets = yolo_detector.detect(frame_copy)
                     annotated = yolo_detector.draw_detections(frame_copy, dets)
-                    ts_str = time.strftime("%H:%M:%S")
-                    hud = f"YOLOv8 [{len(dets)} vat the] {yolo_detector.last_inference_ms:.0f}ms | {ts_str}"
-                    cv2.putText(annotated, hud, (10, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (37, 99, 235), 2)
                     ret, buf = cv2.imencode('.jpg', annotated, [cv2.IMWRITE_JPEG_QUALITY, 78])
                     if ret:
                         with self.lock:
@@ -379,9 +427,6 @@ class RobotCamera:
         dets = yolo_detector.detect(frame_copy, conf_threshold=conf_threshold)
         if HAS_CV2:
             annotated = yolo_detector.draw_detections(frame_copy, dets)
-            ts_str = time.strftime("%H:%M:%S")
-            cv2.putText(annotated, f"YOLOv8 [{len(dets)} vat the] {ts_str}", (10, 24),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.55, (37, 99, 235), 2)
             ret, buf = cv2.imencode('.jpg', annotated, [cv2.IMWRITE_JPEG_QUALITY, 82])
             if ret:
                 with self.lock:
@@ -408,6 +453,7 @@ class RobotCamera:
 
     def generate_ai_mjpeg_stream(self):
         """Live MJPEG stream with real-time YOLOv8 bounding boxes."""
+        self.acquire_viewer()
         self.ai_stream_viewers += 1
         try:
             while self.is_running:
@@ -420,6 +466,7 @@ class RobotCamera:
             pass
         finally:
             self.ai_stream_viewers = max(0, self.ai_stream_viewers - 1)
+            self.release_viewer()
 
     def get_status(self):
         """Returns camera status, backend, latest QR, and latest YOLO detections."""
@@ -437,6 +484,5 @@ class RobotCamera:
             }
 
 
-# Global singleton camera instance
+# Global singleton camera instance (starts on demand when viewer opens /robot)
 robot_camera = RobotCamera(width=640, height=480, fps=25)
-robot_camera.start()

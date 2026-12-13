@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="card chat-shell">
+    <div class="card-header" style="margin-bottom: 12px;">
+        <div>
+            <h3 class="card-title">Trò chuyện cùng Trợ lý Kho</h3>
+            <p class="card-desc">Hỏi tồn kho hoặc nhờ robot đi lấy hàng bằng tiếng Việt</p>
+        </div>
+        <button class="btn btn-secondary btn-sm" onclick="toggleSettingsDrawer()">Cài đặt nâng cao</button>
+    </div>
+
+    <div id="settings-drawer" style="display: none; background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 10px; padding: 14px; margin-bottom: 12px;">
+        <div style="font-size: 13.5px; font-weight: 600; margin-bottom: 6px;">Kết nối trí tuệ nhân tạo mở rộng (không bắt buộc)</div>
+        <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 10px;">
+            Trợ lý mặc định đã hoạt động sẵn mà không cần cài đặt gì thêm. Nếu bạn có mã khóa Gemini, có thể nhập vào bên dưới để trò chuyện tự nhiên hơn.
+        </p>
+        <div style="display: flex; gap: 8px;">
+            <input type="password" id="gemini-key-input" class="form-input" placeholder="Nhập mã khóa nếu có...">
+            <button class="btn btn-primary btn-sm" onclick="saveApiKey()">Lưu lại</button>
+        </div>
+    </div>
+
+    <div class="chat-chips">
+        <button class="chat-chip" onclick="sendQuick('Kho A hiện có những hàng gì?')">Kho A có những hàng gì?</button>
+        <button class="chat-chip" onclick="sendQuick('Kiểm tra toàn bộ hàng tồn trong kho')">Xem toàn bộ hàng tồn</button>
+        <button class="chat-chip" onclick="sendQuick('Robot đang ở đâu?')">Robot đang ở đâu?</button>
+        <button class="chat-chip" onclick="sendQuick('Bắt đầu tuần tra kiểm tra kho')">Tuần tra kiểm tra kho</button>
+    </div>
+
+    <div id="chat-messages" class="chat-messages">
+        <div class="chat-msg bot">Xin chào! Tôi là trợ lý quản lý kho của bạn. Bạn có thể hỏi tôi xem trong kho còn những mặt hàng nào, hoặc nhờ tôi điều robot đi lấy và chuyển hàng giúp bạn.</div>
+    </div>
+
+    <form class="chat-input-row" onsubmit="handleChatSubmit(event)">
+        <button type="button" id="voice-btn" class="btn btn-secondary" onclick="toggleVoice()" title="Nói bằng tiếng Việt" aria-label="Nói bằng tiếng Việt" style="padding: 10px 13px;">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+        </button>
+        <input id="chat-input" type="text" class="form-input" placeholder="Nhập câu hỏi hoặc yêu cầu..." autocomplete="off">
+        <button type="submit" class="btn btn-primary" id="chat-send-btn">Gửi</button>
+    </form>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let chatHistory = [];
+let recognition = null;
+let isListening = false;
+
+function appendMessage(role, text) {
+    const box = document.getElementById('chat-messages');
+    const div = document.createElement('div');
+    div.className = `chat-msg ${role}`;
+    div.textContent = role === 'bot' ? AppUI.cleanMessage(text) : text;
+    box.appendChild(div);
+    box.scrollTop = box.scrollHeight;
+}
+
+function sendQuick(text) {
+    document.getElementById('chat-input').value = '';
+    submitChat(text);
+}
+
+function handleChatSubmit(e) {
+    e.preventDefault();
+    const input = document.getElementById('chat-input');
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = '';
+    submitChat(text);
+}
+
+async function submitChat(text) {
+    appendMessage('user', text);
+    const sendBtn = document.getElementById('chat-send-btn');
+    sendBtn.disabled = true;
+    sendBtn.textContent = 'Đang trả lời...';
+
+    try {
+        const res = await AppUI.request('/api/agent/chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ message: text, history: chatHistory })
+        });
+        const reply = res.reply || res.response || res.message || 'Tôi đã tiếp nhận yêu cầu của bạn.';
+        appendMessage('bot', reply);
+        chatHistory.push({ role: 'user', content: text }, { role: 'assistant', content: reply });
+        if (chatHistory.length > 16) chatHistory = chatHistory.slice(-16);
+        AppUI.refreshGlobalStatus();
+    } catch (err) {
+        appendMessage('bot', 'Xin lỗi, tôi chưa thể xử lý yêu cầu này lúc này. Bạn vui lòng thử lại sau nhé.');
+    } finally {
+        sendBtn.disabled = false;
+        sendBtn.textContent = 'Gửi';
+    }
+}
+
+function toggleSettingsDrawer() {
+    const el = document.getElementById('settings-drawer');
+    el.style.display = el.style.display === 'none' ? 'block' : 'none';
+}
+
+async function saveApiKey() {
+    const key = document.getElementById('gemini-key-input').value.trim();
+    try {
+        await AppUI.request('/api/agent/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ gemini_api_key: key })
+        });
+        AppUI.notify('Đã lưu cài đặt trợ lý thành công.', 'success');
+        document.getElementById('settings-drawer').style.display = 'none';
+    } catch (e) {
+        AppUI.notify('Không thể lưu cài đặt lúc này.', 'error');
+    }
+}
+
+function toggleVoice() {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+        AppUI.notify('Trình duyệt hiện tại chưa hỗ trợ nhập bằng giọng nói.', 'warning');
+        return;
+    }
+    const btn = document.getElementById('voice-btn');
+    if (isListening && recognition) {
+        recognition.stop();
+        return;
+    }
+    recognition = new SpeechRec();
+    recognition.lang = 'vi-VN';
+    recognition.interimResults = false;
+    const micIcon = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>';
+    const micActiveIcon = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2" fill="none"/><line x1="12" x2="12" y1="19" y2="22"/></svg>';
+    recognition.onstart = () => {
+        isListening = true;
+        btn.innerHTML = micActiveIcon;
+        btn.title = 'Đang nghe... (bấm để dừng)';
+        btn.classList.add('btn-danger-soft');
+        btn.classList.remove('btn-secondary');
+    };
+    recognition.onresult = (event) => {
+        const transcript = event.results[0][0].transcript;
+        if (transcript) {
+            document.getElementById('chat-input').value = transcript;
+            submitChat(transcript);
+        }
+    };
+    recognition.onerror = () => {
+        AppUI.notify('Chưa nghe rõ giọng nói hoặc micro chưa được cấp quyền.', 'warning');
+    };
+    recognition.onend = () => {
+        isListening = false;
+        btn.innerHTML = micIcon;
+        btn.title = 'Nói bằng tiếng Việt';
+        btn.classList.remove('btn-danger-soft');
+        btn.classList.add('btn-secondary');
+    };
+    recognition.start();
+}
+</script>
+{% endblock %}

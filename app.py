@@ -24,7 +24,7 @@ import threading
 import requests
 from PIL import Image, ImageDraw, ImageFont
 import qrcode
-from flask import Flask, render_template_string, request, jsonify, send_from_directory, send_file, Response
+from flask import Flask, render_template, render_template_string, redirect, url_for, request, jsonify, send_from_directory, send_file, Response
 
 # Import database layer
 from backend.database import (
@@ -309,7 +309,7 @@ def show_qr_code(ip_address, port=5000):
 # ==========================================
 # 4. FLASK APPLICATION & REST APIS
 # ==========================================
-app = Flask(__name__, static_folder="static")
+app = Flask(__name__, static_folder="static", template_folder="templates")
 
 @app.route("/static/<path:filename>")
 def serve_static(filename):
@@ -729,6 +729,12 @@ def api_ai_detect():
 def api_camera_status():
     """Returns camera hardware status and latest detected QR code."""
     return jsonify({"status": "success", "data": robot_camera.get_status()})
+
+@app.route("/api/camera/stop", methods=["POST", "GET"])
+def api_camera_stop():
+    """Immediately stops camera hardware when user leaves the camera view or switches tab."""
+    robot_camera.force_stop()
+    return jsonify({"status": "success", "message": "Đã tắt camera."})
 
 @app.route("/api/ai/analyze_current_frame", methods=["POST"])
 def api_ai_analyze_current():
@@ -4549,8 +4555,61 @@ HTML_TEMPLATE = """
 
 @app.route("/")
 def index():
-    ip = get_ip_address()
-    return render_template_string(HTML_TEMPLATE, ip_address=ip)
+    return redirect(url_for("page_home"))
+
+@app.route("/home")
+def page_home():
+    return render_template(
+        "home.html",
+        active_page="home",
+        page_title="Trang chủ",
+        page_subtitle="Tổng quan nhanh về kho hàng và trạng thái robot"
+    )
+
+@app.route("/dashboard")
+def page_dashboard():
+    return render_template(
+        "dashboard.html",
+        active_page="dashboard",
+        page_title="Quản lý kho",
+        page_subtitle="Xem danh sách hàng tồn, thêm mới hoặc nhờ robot đi lấy hàng"
+    )
+
+@app.route("/map")
+def page_map():
+    return render_template(
+        "map.html",
+        active_page="map",
+        page_title="Bản đồ & Lộ trình",
+        page_subtitle="Chọn điểm đi và điểm đến để robot tự động di chuyển trong kho"
+    )
+
+@app.route("/robot")
+def page_robot():
+    return render_template(
+        "robot.html",
+        active_page="robot",
+        page_title="Điều khiển Robot",
+        page_subtitle="Xem camera trực tiếp, lái xe và điều khiển cánh tay gắp hàng"
+    )
+
+@app.route("/assistant")
+def page_assistant():
+    return render_template(
+        "assistant.html",
+        active_page="assistant",
+        page_title="Trợ lý ảo",
+        page_subtitle="Hỏi thông tin kho hoặc ra lệnh bằng tiếng Việt tự nhiên"
+    )
+
+@app.route("/history")
+def page_history():
+    return render_template(
+        "history.html",
+        active_page="history",
+        page_title="Lịch sử hoạt động",
+        page_subtitle="Theo dõi các lần xuất nhập hàng và những chuyến đi của robot"
+    )
 
 if __name__ == "__main__":
     init_gpio()

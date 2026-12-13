@@ -1,0 +1,303 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="card" style="margin-bottom: 20px;">
+    <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;">
+        <div class="filter-tabs" id="warehouse-tabs">
+            <button class="filter-tab active" data-wh="ALL" onclick="selectWarehouse('ALL', this)">Tất cả kho</button>
+            <button class="filter-tab" data-wh="A" onclick="selectWarehouse('A', this)">Kho A</button>
+            <button class="filter-tab" data-wh="B" onclick="selectWarehouse('B', this)">Kho B</button>
+            <button class="filter-tab" data-wh="C" onclick="selectWarehouse('C', this)">Kho C</button>
+            <button class="filter-tab" data-wh="D" onclick="selectWarehouse('D', this)">Kho D</button>
+        </div>
+
+        <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
+            <input type="text" id="search-input" class="form-input" placeholder="Tìm theo tên hoặc mã hàng..." style="width: 240px;" oninput="renderItems()">
+            <button class="btn btn-primary" onclick="openAddModal()">+ Thêm hàng mới</button>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <div>
+            <h3 class="card-title" id="items-heading">Danh sách hàng hóa trong kho</h3>
+            <p class="card-desc" id="items-subheading">Chọn "Nhờ robot lấy" để robot tự động đi đến kho lấy sản phẩm cho bạn</p>
+        </div>
+        <button class="btn btn-secondary btn-sm" id="btn-load-samples" onclick="restoreSampleItems()">Nạp hàng mẫu dùng thử</button>
+    </div>
+
+    <div class="table-wrap">
+        <table class="clean-table" id="items-table">
+            <thead>
+                <tr>
+                    <th>Tên sản phẩm</th>
+                    <th>Mã hàng</th>
+                    <th>Vị trí</th>
+                    <th>Số lượng</th>
+                    <th style="text-align: right;">Thao tác</th>
+                </tr>
+            </thead>
+            <tbody id="items-tbody">
+                <tr><td colspan="5"><div class="empty-state"><p>Đang tải danh sách hàng hóa...</p></div></td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Modal: Thêm sản phẩm mới -->
+<div id="add-modal" class="modal-backdrop">
+    <div class="modal-box">
+        <div class="modal-header">
+            <h3>Thêm sản phẩm mới vào kho</h3>
+            <button class="modal-close" onclick="closeAddModal()" aria-label="Đóng">&times;</button>
+        </div>
+        <form id="add-item-form" onsubmit="submitNewItem(event)">
+            <div class="form-group">
+                <label class="form-label" for="new-name">Tên sản phẩm</label>
+                <input id="new-name" class="form-input" type="text" required placeholder="Ví dụ: Hộp linh kiện điện tử">
+            </div>
+            <div class="form-group">
+                <label class="form-label" for="new-code">Mã sản phẩm</label>
+                <input id="new-code" class="form-input" type="text" required placeholder="Ví dụ: SP-01">
+            </div>
+            <div class="grid-2" style="gap: 12px;">
+                <div class="form-group">
+                    <label class="form-label" for="new-wh">Cất vào khu vực</label>
+                    <select id="new-wh" class="form-select">
+                        <option value="A">Kho A</option>
+                        <option value="B">Kho B</option>
+                        <option value="C">Kho C</option>
+                        <option value="D">Kho D</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="new-qty">Số lượng</label>
+                    <input id="new-qty" class="form-input" type="number" min="1" value="5" required>
+                </div>
+            </div>
+            <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 10px;">
+                <button type="button" class="btn btn-secondary" onclick="closeAddModal()">Hủy</button>
+                <button type="submit" class="btn btn-primary">Lưu sản phẩm</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Modal: Chuyển kho -->
+<div id="transfer-modal" class="modal-backdrop">
+    <div class="modal-box">
+        <div class="modal-header">
+            <h3>Chuyển hàng sang kho khác</h3>
+            <button class="modal-close" onclick="closeTransferModal()" aria-label="Đóng">&times;</button>
+        </div>
+        <p style="font-size: 14px; color: var(--text-secondary); margin-bottom: 14px;">
+            Sản phẩm: <strong id="transfer-item-name"></strong>
+        </p>
+        <input type="hidden" id="transfer-item-id">
+        <div class="form-group">
+            <label class="form-label" for="transfer-target-wh">Chọn kho cần chuyển tới</label>
+            <select id="transfer-target-wh" class="form-select">
+                <option value="A">Kho A</option>
+                <option value="B">Kho B</option>
+                <option value="C">Kho C</option>
+                <option value="D">Kho D</option>
+            </select>
+        </div>
+        <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 12px;">
+            <button type="button" class="btn btn-secondary" onclick="closeTransferModal()">Hủy</button>
+            <button type="button" class="btn btn-primary" onclick="confirmTransfer()">Xác nhận chuyển</button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let allItems = [];
+let selectedWarehouse = 'ALL';
+
+async function loadItems() {
+    try {
+        const res = await AppUI.request('/api/items');
+        allItems = res.items || [];
+        renderItems();
+    } catch (e) {
+        AppUI.notify(e.message, 'error');
+    }
+}
+
+function selectWarehouse(wh, btn) {
+    selectedWarehouse = wh;
+    document.querySelectorAll('#warehouse-tabs .filter-tab').forEach(b => b.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+    renderItems();
+}
+
+function renderItems() {
+    const query = (document.getElementById('search-input').value || '').trim().toLowerCase();
+    const filtered = allItems.filter(it => {
+        const whCode = String(it.warehouse_code || '').toUpperCase();
+        const matchWh = selectedWarehouse === 'ALL' || whCode === selectedWarehouse;
+        const matchQ = !query ||
+            String(it.name || '').toLowerCase().includes(query) ||
+            String(it.code || '').toLowerCase().includes(query);
+        return matchWh && matchQ;
+    });
+
+    const tbody = document.getElementById('items-tbody');
+    document.getElementById('items-heading').textContent =
+        selectedWarehouse === 'ALL'
+            ? `Danh sách hàng hóa (${filtered.length})`
+            : `Hàng hóa tại Kho ${selectedWarehouse} (${filtered.length})`;
+
+    if (!filtered.length) {
+        tbody.innerHTML = `
+            <tr>
+                <td colspan="5">
+                    <div class="empty-state">
+                        <h4>Chưa có sản phẩm nào phù hợp</h4>
+                        <p>Bạn có thể bấm "Thêm hàng mới" để tự nhập sản phẩm của mình, hoặc bấm "Nạp hàng mẫu dùng thử" để trải nghiệm ngay.</p>
+                        <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+                            <button class="btn btn-primary btn-sm" onclick="openAddModal()">+ Thêm hàng mới</button>
+                            <button class="btn btn-secondary btn-sm" onclick="restoreSampleItems()">Nạp hàng mẫu dùng thử</button>
+                        </div>
+                    </div>
+                </td>
+            </tr>
+        `;
+        return;
+    }
+
+    tbody.innerHTML = filtered.map(it => {
+        const qty = Number(it.quantity) || 0;
+        const wh = it.warehouse_code || 'A';
+        const qtyBadge = qty > 3 ? 'badge-green' : qty > 0 ? 'badge-amber' : 'badge-red';
+        const qtyText = qty > 0 ? `Còn ${qty} món` : 'Đã hết hàng';
+        return `
+            <tr>
+                <td><strong>${it.name}</strong></td>
+                <td><span class="badge badge-gray">${it.code}</span></td>
+                <td style="white-space: nowrap;">Kho ${wh}</td>
+                <td><span class="badge ${qtyBadge}">${qtyText}</span></td>
+                <td style="text-align: right;">
+                    <div style="display: inline-flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end;">
+                        <button class="btn btn-soft btn-sm" ${qty <= 0 ? 'disabled' : ''} onclick="dispatchRobotPickup(${it.id}, '${wh}', '${String(it.name).replace(/'/g, "\\'")}')">Nhờ robot lấy</button>
+                        <button class="btn btn-secondary btn-sm" onclick="openTransferModal(${it.id}, '${String(it.name).replace(/'/g, "\\'")}', '${wh}')">Chuyển kho</button>
+                        <button class="btn btn-danger-soft btn-sm" onclick="removeItem(${it.id}, '${String(it.name).replace(/'/g, "\\'")}')">Xóa</button>
+                    </div>
+                </td>
+            </tr>
+        `;
+    }).join('');
+}
+
+function openAddModal() {
+    document.getElementById('add-modal').classList.add('open');
+    document.getElementById('new-name').focus();
+}
+
+function closeAddModal() {
+    document.getElementById('add-modal').classList.remove('open');
+    document.getElementById('add-item-form').reset();
+}
+
+async function submitNewItem(e) {
+    e.preventDefault();
+    const wh = document.getElementById('new-wh').value;
+    const payload = {
+        name: document.getElementById('new-name').value.trim(),
+        code: document.getElementById('new-code').value.trim(),
+        warehouse_code: wh,
+        pickup_location_id: `WP_KHO_${wh}`,
+        quantity: Number(document.getElementById('new-qty').value) || 1
+    };
+    try {
+        const res = await AppUI.request('/api/items', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        closeAddModal();
+        AppUI.notify(res.message || 'Đã thêm sản phẩm mới vào kho thành công.', 'success');
+        loadItems();
+    } catch (err) {
+        AppUI.notify(err.message, 'error');
+    }
+}
+
+async function dispatchRobotPickup(itemId, whCode, itemName) {
+    try {
+        await AppUI.request('/api/missions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                item_id: itemId,
+                warehouse_code: whCode,
+                goal_wp: `WP_KHO_${whCode}`,
+                start_wp: 'WP_BASE'
+            })
+        });
+        AppUI.notify(`Đã giao việc cho robot đi lấy "${itemName}" tại Kho ${whCode}.`, 'success');
+        AppUI.refreshGlobalStatus();
+    } catch (err) {
+        AppUI.notify(err.message, 'error');
+    }
+}
+
+function openTransferModal(itemId, itemName, currentWh) {
+    document.getElementById('transfer-item-id').value = itemId;
+    document.getElementById('transfer-item-name').textContent = `${itemName} (đang ở Kho ${currentWh})`;
+    document.getElementById('transfer-target-wh').value = currentWh === 'A' ? 'B' : 'A';
+    document.getElementById('transfer-modal').classList.add('open');
+}
+
+function closeTransferModal() {
+    document.getElementById('transfer-modal').classList.remove('open');
+}
+
+async function confirmTransfer() {
+    const itemId = document.getElementById('transfer-item-id').value;
+    const targetWh = document.getElementById('transfer-target-wh').value;
+    try {
+        await AppUI.request('/api/items/transfer', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                item_id: itemId,
+                target_warehouse: targetWh,
+                dispatch_robot: true
+            })
+        });
+        closeTransferModal();
+        AppUI.notify(`Đã yêu cầu chuyển hàng sang Kho ${targetWh}.`, 'success');
+        loadItems();
+    } catch (err) {
+        AppUI.notify(err.message, 'error');
+    }
+}
+
+async function removeItem(itemId, itemName) {
+    if (!confirm(`Bạn có chắc muốn xóa "${itemName}" khỏi danh sách kho không?`)) return;
+    try {
+        await AppUI.request(`/api/items/${itemId}`, { method: 'DELETE' });
+        AppUI.notify(`Đã xóa "${itemName}" khỏi kho.`, 'info');
+        loadItems();
+    } catch (err) {
+        AppUI.notify(err.message, 'error');
+    }
+}
+
+async function restoreSampleItems() {
+    try {
+        await AppUI.request('/api/database/restore_samples', { method: 'POST' });
+        AppUI.notify('Đã nạp sẵn các sản phẩm mẫu vào các kho A, B, C, D.', 'success');
+        loadItems();
+    } catch (err) {
+        AppUI.notify(err.message, 'error');
+    }
+}
+
+document.addEventListener('DOMContentLoaded', loadItems);
+</script>
+{% endblock %}

@@ -1,8 +1,6 @@
 /**
- * Clean White 2D Warehouse Map Renderer (Staggered 4 Points: A, B, C, D)
- * Asymmetric layout so each road has a distinct distance and A* shortest paths are visually clear.
- * Compass heading convention (matching robot/kinematics.py):
- *   0° = North (+Y / UP), 90° = East (+X / RIGHT), 180° = South (-Y / DOWN), 270° = West (-X / LEFT)
+ * Realistic Top-Down Mini Warehouse Floor Plan Renderer (Kho A, B, C, D)
+ * Architectural warehouse walls, marked AGV driving lanes, shelving bays, and top-down 4-wheel robot.
  */
 
 class WarehouseMapCanvas {
@@ -18,12 +16,10 @@ class WarehouseMapCanvas {
         this.robotPos = { x: 0.50, y: 0.75, angle: 0 };
         this.onStationClick = null;
 
-        // Metric space (3.0m x 3.0m)
         this.yardWidthM = 3.0;
         this.yardHeightM = 3.0;
-        this.paddingPx = 44;
+        this.paddingPx = 38;
 
-        // Asymmetric 4 warehouse points (synced automatically with backend /api/map/waypoints)
         this.stations = [
             { id: 'WP_KHO_A', code: 'A', label: 'Kho A', x_m: 0.55, y_m: 2.20 },
             { id: 'WP_KHO_B', code: 'B', label: 'Kho B', x_m: 1.70, y_m: 2.55 },
@@ -57,7 +53,7 @@ class WarehouseMapCanvas {
 
             for (const st of this.stations) {
                 const pos = this.toCanvasCoords(st.x_m, st.y_m);
-                if (Math.hypot(cx - pos.x, cy - pos.y) <= 64) {
+                if (Math.hypot(cx - pos.x, cy - pos.y) <= 68) {
                     this.onStationClick(st.id, st.code);
                     break;
                 }
@@ -65,10 +61,6 @@ class WarehouseMapCanvas {
         });
     }
 
-    /**
-     * Converts metric coordinates (x_m, y_m) to canvas pixel coordinates.
-     * Y is inverted so Y=0 is bottom (South) and Y=3 is top (North).
-     */
     toCanvasCoords(x_m, y_m) {
         const usableW = this.canvas.width - this.paddingPx * 2;
         const usableH = this.canvas.height - this.paddingPx * 2;
@@ -80,7 +72,6 @@ class WarehouseMapCanvas {
     setGraphData(nodes, edges) {
         this.nodes = nodes || {};
         this.edges = edges || [];
-        // Sync station coordinates from backend graph so canvas always matches A* math
         this.stations.forEach(st => {
             if (this.nodes[st.id]) {
                 st.x_m = Number(this.nodes[st.id].x);
@@ -138,14 +129,15 @@ class WarehouseMapCanvas {
         const ctx = this.ctx;
         ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
 
-        this.drawBackground(ctx);
-        this.drawCorridors(ctx);
+        this.drawWarehouseFloor(ctx);
+        this.drawDrivingLanes(ctx);
         this.drawActivePath(ctx);
-        this.drawStations(ctx);
-        this.drawRobot(ctx);
+        this.drawStorageZones(ctx);
+        this.drawRobotVehicle(ctx);
     }
 
-    drawBackground(ctx) {
+    drawWarehouseFloor(ctx) {
+        // Outer canvas margin
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
 
@@ -154,17 +146,17 @@ class WarehouseMapCanvas {
         const yardW = pTop.x - p0.x;
         const yardH = p0.y - pTop.y;
 
-        this.drawRoundedRect(ctx, p0.x, pTop.y, yardW, yardH, 12);
-        ctx.fillStyle = '#f8fafc';
+        // Concrete warehouse floor fill
+        ctx.save();
+        this.drawRoundedRect(ctx, p0.x, pTop.y, yardW, yardH, 16);
+        ctx.fillStyle = '#f1f5f9';
         ctx.fill();
-        ctx.strokeStyle = '#cbd5e1';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
 
-        // Subtle 1m reference grid
-        ctx.strokeStyle = '#e2e8f0';
+        // Subtle concrete tile joints (0.5m tiles)
+        ctx.clip();
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
         ctx.lineWidth = 1;
-        for (let m = 1; m <= 2; m++) {
+        for (let m = 0.5; m < this.yardWidthM; m += 0.5) {
             const pv1 = this.toCanvasCoords(m, 0);
             const pv2 = this.toCanvasCoords(m, this.yardHeightM);
             ctx.beginPath();
@@ -179,9 +171,38 @@ class WarehouseMapCanvas {
             ctx.lineTo(ph2.x, ph2.y);
             ctx.stroke();
         }
+        ctx.restore();
+
+        // Architectural outer walls
+        ctx.save();
+        this.drawRoundedRect(ctx, p0.x, pTop.y, yardW, yardH, 16);
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 6;
+        ctx.stroke();
+
+        // Warehouse entrance door opening on bottom wall
+        const doorW = 110;
+        const doorX = p0.x + yardW * 0.5 - doorW / 2;
+        ctx.fillStyle = '#f1f5f9';
+        ctx.fillRect(doorX, p0.y - 5, doorW, 10);
+        ctx.strokeStyle = '#64748b';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.moveTo(doorX, p0.y);
+        ctx.lineTo(doorX + doorW, p0.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.font = '600 11px "Inter", "Segoe UI", sans-serif';
+        ctx.fillStyle = '#64748b';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillText('Cửa kho', doorX + doorW / 2, p0.y + 8);
+        ctx.restore();
     }
 
-    drawCorridors(ctx) {
+    drawDrivingLanes(ctx) {
         const pairs = [
             [this.stations[0], this.stations[1]], // A - B
             [this.stations[1], this.stations[2]], // B - C
@@ -190,13 +211,12 @@ class WarehouseMapCanvas {
         ];
 
         ctx.save();
-
-        // Draw connecting roads
-        ctx.strokeStyle = '#cbd5e1';
-        ctx.lineWidth = 4;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
 
+        // 1. Wide painted warehouse aisle base
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 42;
         pairs.forEach(([s1, s2]) => {
             const p1 = this.toCanvasCoords(s1.x_m, s1.y_m);
             const p2 = this.toCanvasCoords(s2.x_m, s2.y_m);
@@ -206,48 +226,60 @@ class WarehouseMapCanvas {
             ctx.stroke();
         });
 
-        // Draw clear distance pills on each edge so A* shortest-path math is transparent
-        const centerX = this.canvas.width / 2;
-        const centerY = this.canvas.height / 2;
-
+        // 2. Subtle asphalt/lane inner surface
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 34;
         pairs.forEach(([s1, s2]) => {
             const p1 = this.toCanvasCoords(s1.x_m, s1.y_m);
             const p2 = this.toCanvasCoords(s2.x_m, s2.y_m);
-            const distM = Math.hypot(s2.x_m - s1.x_m, s2.y_m - s1.y_m).toFixed(2);
+            ctx.beginPath();
+            ctx.moveTo(p1.x, p1.y);
+            ctx.lineTo(p2.x, p2.y);
+            ctx.stroke();
+        });
+
+        // 3. Warehouse safety dashed centerline
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([8, 8]);
+        pairs.forEach(([s1, s2]) => {
+            const p1 = this.toCanvasCoords(s1.x_m, s1.y_m);
+            const p2 = this.toCanvasCoords(s2.x_m, s2.y_m);
+            ctx.beginPath();
+            ctx.moveTo(p1.x, p1.y);
+            ctx.lineTo(p2.x, p2.y);
+            ctx.stroke();
+        });
+        ctx.setLineDash([]);
+
+        // 4. Clean distance pills outside each lane
+        const centerX = this.canvas.width / 2;
+        const centerY = this.canvas.height / 2;
+        pairs.forEach(([s1, s2]) => {
+            const p1 = this.toCanvasCoords(s1.x_m, s1.y_m);
+            const p2 = this.toCanvasCoords(s2.x_m, s2.y_m);
+            const distM = Math.hypot(s2.x_m - s1.x_m, s2.y_m - s1.y_m).toFixed(1);
 
             const midX = (p1.x + p2.x) / 2;
             const midY = (p1.y + p2.y) / 2;
-
-            // Offset label slightly outward from center so it never sits on top of the active path arrow
             const dx = p2.x - p1.x;
             const dy = p2.y - p1.y;
             const len = Math.hypot(dx, dy) || 1;
             let nx = -dy / len;
             let ny = dx / len;
-            if ((midX + nx * 20 - centerX) ** 2 + (midY + ny * 20 - centerY) ** 2 <
-                (midX - nx * 20 - centerX) ** 2 + (midY - ny * 20 - centerY) ** 2) {
+            if ((midX + nx * 28 - centerX) ** 2 + (midY + ny * 28 - centerY) ** 2 <
+                (midX - nx * 28 - centerX) ** 2 + (midY - ny * 28 - centerY) ** 2) {
                 nx = -nx;
                 ny = -ny;
             }
-            const lx = midX + nx * 24;
-            const ly = midY + ny * 24;
+            const lx = midX + nx * 32;
+            const ly = midY + ny * 32;
 
-            const text = `${distM} m`;
-            ctx.font = '600 12px "Segoe UI", sans-serif';
-            const tw = ctx.measureText(text).width + 14;
-            const th = 22;
-
-            this.drawRoundedRect(ctx, lx - tw / 2, ly - th / 2, tw, th, 6);
-            ctx.fillStyle = '#ffffff';
-            ctx.fill();
-            ctx.strokeStyle = '#cbd5e1';
-            ctx.lineWidth = 1;
-            ctx.stroke();
-
-            ctx.fillStyle = '#475569';
+            ctx.font = '600 12px "Inter", "Segoe UI", sans-serif';
+            ctx.fillStyle = '#64748b';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText(text, lx, ly);
+            ctx.fillText(`${distM}m`, lx, ly);
         });
 
         ctx.restore();
@@ -257,11 +289,11 @@ class WarehouseMapCanvas {
         if (!this.activePath || this.activePath.length < 2) return;
 
         ctx.save();
-        ctx.strokeStyle = '#2563eb';
-        ctx.lineWidth = 5;
+        // Soft blue glow under path
+        ctx.strokeStyle = 'rgba(0, 102, 204, 0.18)';
+        ctx.lineWidth = 14;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
-
         ctx.beginPath();
         const first = this.toCanvasCoords(this.activePath[0].x, this.activePath[0].y);
         ctx.moveTo(first.x, first.y);
@@ -271,12 +303,17 @@ class WarehouseMapCanvas {
         }
         ctx.stroke();
 
-        // Draw crisp directional arrows along each non-zero segment
+        // Main blue route line
+        ctx.strokeStyle = '#0066cc';
+        ctx.lineWidth = 5;
+        ctx.stroke();
+
+        // Directional chevrons
         for (let i = 0; i < this.activePath.length - 1; i++) {
             const p1 = this.toCanvasCoords(this.activePath[i].x, this.activePath[i].y);
             const p2 = this.toCanvasCoords(this.activePath[i + 1].x, this.activePath[i + 1].y);
             const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-            if (dist < 28) continue;
+            if (dist < 40) continue;
 
             const midX = (p1.x + p2.x) / 2;
             const midY = (p1.y + p2.y) / 2;
@@ -285,133 +322,147 @@ class WarehouseMapCanvas {
             ctx.save();
             ctx.translate(midX, midY);
             ctx.rotate(angle);
-            ctx.fillStyle = '#1d4ed8';
+            ctx.fillStyle = '#0066cc';
             ctx.strokeStyle = '#ffffff';
-            ctx.lineWidth = 1.5;
+            ctx.lineWidth = 2;
             ctx.beginPath();
-            ctx.moveTo(10, 0);
-            ctx.lineTo(-6, -6);
+            ctx.moveTo(11, 0);
+            ctx.lineTo(-7, -7);
             ctx.lineTo(-3, 0);
-            ctx.lineTo(-6, 6);
+            ctx.lineTo(-7, 7);
             ctx.closePath();
             ctx.fill();
             ctx.stroke();
             ctx.restore();
         }
-
         ctx.restore();
     }
 
-    drawStations(ctx) {
+    drawStorageZones(ctx) {
         const startId = this.activePath.length > 0 ? this.normalizeStationId(this.activePath[0].node_id) : null;
         const goalId = this.activePath.length > 1 ? this.normalizeStationId(this.activePath[this.activePath.length - 1].node_id) : null;
 
-        const boxSize = 118;
-        const half = boxSize / 2;
+        const w = 128;
+        const h = 104;
 
         this.stations.forEach(st => {
             const pos = this.toCanvasCoords(st.x_m, st.y_m);
-            const isBlocked = this.blockedNodes.has(st.id);
             const isStart = st.id === startId;
             const isGoal = st.id === goalId;
 
-            let borderCol = '#cbd5e1';
+            let borderCol = '#94a3b8';
             let fillCol = '#ffffff';
-            let circleFill = '#e2e8f0';
-            let circleText = '#0f172a';
-            let tagText = '';
-            let tagCol = '';
+            let headerCol = '#334155';
+            let badgeText = '';
 
-            if (isBlocked) {
-                borderCol = '#dc2626';
-                fillCol = '#fef2f2';
-                circleFill = '#dc2626';
-                circleText = '#ffffff';
-                tagText = 'BỊ CHẶN';
-                tagCol = '#dc2626';
-            } else if (isGoal) {
-                borderCol = '#2563eb';
+            if (isGoal) {
+                borderCol = '#0066cc';
                 fillCol = '#eff6ff';
-                circleFill = '#2563eb';
-                circleText = '#ffffff';
-                tagText = 'ĐÍCH ĐẾN';
-                tagCol = '#2563eb';
+                headerCol = '#0066cc';
+                badgeText = 'Điểm đến';
             } else if (isStart) {
-                borderCol = '#16a34a';
-                fillCol = '#f0fdf4';
-                circleFill = '#16a34a';
-                circleText = '#ffffff';
-                tagText = 'XUẤT PHÁT';
-                tagCol = '#16a34a';
+                borderCol = '#059669';
+                fillCol = '#ecfdf5';
+                headerCol = '#059669';
+                badgeText = 'Xuất phát';
             }
 
             ctx.save();
-            this.drawRoundedRect(ctx, pos.x - half, pos.y - half, boxSize, boxSize, 14);
+            // Subtle drop shadow
+            ctx.shadowColor = 'rgba(15, 23, 42, 0.10)';
+            ctx.shadowBlur = 10;
+            ctx.shadowOffsetY = 3;
+
+            this.drawRoundedRect(ctx, pos.x - w / 2, pos.y - h / 2, w, h, 12);
             ctx.fillStyle = fillCol;
             ctx.fill();
+
+            ctx.shadowColor = 'transparent';
             ctx.strokeStyle = borderCol;
-            ctx.lineWidth = (isGoal || isStart || isBlocked) ? 2.2 : 1.5;
+            ctx.lineWidth = (isStart || isGoal) ? 2.5 : 1.5;
             ctx.stroke();
 
-            // Center letter circle (A, B, C, D)
-            ctx.beginPath();
-            ctx.arc(pos.x, pos.y - 10, 24, 0, Math.PI * 2);
-            ctx.fillStyle = circleFill;
-            ctx.fill();
+            // Realistic top-down storage shelves/pallets illustration at top of bay
+            const shelfY = pos.y - h / 2 + 12;
+            const shelfW = 28;
+            const shelfH = 22;
+            const startX = pos.x - (shelfW * 3 + 12) / 2;
+            for (let i = 0; i < 3; i++) {
+                const sx = startX + i * (shelfW + 6);
+                this.drawRoundedRect(ctx, sx, shelfY, shelfW, shelfH, 4);
+                ctx.fillStyle = '#fde68a';
+                ctx.fill();
+                ctx.strokeStyle = '#d97706';
+                ctx.lineWidth = 1.2;
+                ctx.stroke();
 
-            ctx.font = '700 22px "Segoe UI", sans-serif';
-            ctx.fillStyle = circleText;
+                // Cross slat on cardboard box / pallet
+                ctx.beginPath();
+                ctx.moveTo(sx + 4, shelfY + shelfH / 2);
+                ctx.lineTo(sx + shelfW - 4, shelfY + shelfH / 2);
+                ctx.strokeStyle = 'rgba(180, 83, 9, 0.35)';
+                ctx.stroke();
+            }
+
+            // Warehouse zone title ("Kho A", "Kho B", ...)
+            ctx.font = '700 17px "Plus Jakarta Sans", "Inter", sans-serif';
+            ctx.fillStyle = headerCol;
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText(st.code, pos.x, pos.y - 9);
+            ctx.fillText(st.label, pos.x, pos.y + 12);
 
-            // Station label
-            ctx.font = '600 12px "Segoe UI", sans-serif';
-            ctx.fillStyle = '#334155';
-            ctx.fillText(st.label, pos.x, pos.y + 26);
-
-            if (tagText) {
-                ctx.font = '700 10px "Segoe UI", sans-serif';
-                ctx.fillStyle = tagCol;
-                ctx.fillText(tagText, pos.x, pos.y + 43);
+            // Optional clean role tag
+            if (badgeText) {
+                ctx.font = '600 11.5px "Inter", "Segoe UI", sans-serif';
+                ctx.fillStyle = headerCol;
+                ctx.fillText(badgeText, pos.x, pos.y + 33);
             }
 
             ctx.restore();
         });
     }
 
-    drawRobot(ctx) {
+    drawRobotVehicle(ctx) {
         const pos = this.toCanvasCoords(this.robotPos.x, this.robotPos.y);
-        // Convert compass heading (0°=North/UP, 90°=East/RIGHT, 180°=South/DOWN, 270°=West/LEFT)
-        // to Canvas 2D angle (0 rad = RIGHT, +PI/2 = DOWN, -PI/2 = UP)
         const headingRad = ((this.robotPos.angle || 0) - 90) * Math.PI / 180;
 
         ctx.save();
         ctx.translate(pos.x, pos.y);
         ctx.rotate(headingRad);
 
-        // Outer ring
-        ctx.beginPath();
-        ctx.arc(0, 0, 17, 0, Math.PI * 2);
-        ctx.fillStyle = '#ffffff';
+        // Soft vehicle shadow
+        ctx.shadowColor = 'rgba(15, 23, 42, 0.25)';
+        ctx.shadowBlur = 8;
+        ctx.shadowOffsetY = 2;
+
+        // 4 rubber wheels
+        ctx.fillStyle = '#0f172a';
+        this.drawRoundedRect(ctx, -16, -20, 11, 5, 2); ctx.fill();
+        this.drawRoundedRect(ctx, 5, -20, 11, 5, 2); ctx.fill();
+        this.drawRoundedRect(ctx, -16, 15, 11, 5, 2); ctx.fill();
+        this.drawRoundedRect(ctx, 5, 15, 11, 5, 2); ctx.fill();
+
+        // Robot body chassis
+        this.drawRoundedRect(ctx, -20, -15, 40, 30, 7);
+        ctx.fillStyle = '#0f172a';
         ctx.fill();
-        ctx.strokeStyle = '#16a34a';
-        ctx.lineWidth = 2.5;
+        ctx.shadowColor = 'transparent';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
         ctx.stroke();
 
-        // Inner green disc
-        ctx.beginPath();
-        ctx.arc(0, 0, 13, 0, Math.PI * 2);
-        ctx.fillStyle = '#16a34a';
+        // Front directional LED bumper (+X is forward)
+        this.drawRoundedRect(ctx, 13, -10, 5, 20, 2);
+        ctx.fillStyle = '#10b981';
         ctx.fill();
 
-        // Forward-pointing heading arrow (+X in rotated local frame)
+        // Forward arrow indicator on roof
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
-        ctx.moveTo(10, 0);
-        ctx.lineTo(-5, -6);
+        ctx.moveTo(6, 0);
+        ctx.lineTo(-4, -5);
         ctx.lineTo(-2, 0);
-        ctx.lineTo(-5, 6);
+        ctx.lineTo(-4, 5);
         ctx.closePath();
         ctx.fill();
 

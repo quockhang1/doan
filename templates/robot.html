@@ -1,0 +1,264 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="split-layout">
+    <!-- Camera & Driving -->
+    <div style="display: flex; flex-direction: column; gap: 20px;">
+        <div class="card">
+            <div class="card-header" style="margin-bottom: 12px;">
+                <h3 class="card-title">Camera trực tiếp</h3>
+                <button class="btn btn-secondary btn-sm" id="btn-toggle-vision" onclick="toggleSmartVision()">Nhận diện đồ vật</button>
+            </div>
+            <div class="camera-frame">
+                <img id="live-camera-img" src="/video_feed" alt="Hình ảnh trực tiếp từ camera của robot">
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-header" style="margin-bottom: 10px;">
+                <h3 class="card-title">Lái xe</h3>
+                <span class="badge badge-gray" id="drive-state-badge">Đang dừng</span>
+            </div>
+
+            <div class="dpad-grid">
+                <div></div>
+                <button class="dpad-btn" data-cmd="forward" onpointerdown="driveStart('forward', this)" onpointerup="driveStop(this)" onpointerleave="driveStop(this)">▲<span>Tiến</span></button>
+                <div></div>
+                <button class="dpad-btn" data-cmd="left" onpointerdown="driveStart('left', this)" onpointerup="driveStop(this)" onpointerleave="driveStop(this)">◀<span>Trái</span></button>
+                <button class="dpad-btn dpad-stop" onclick="driveStop()">■<span>Dừng</span></button>
+                <button class="dpad-btn" data-cmd="right" onpointerdown="driveStart('right', this)" onpointerup="driveStop(this)" onpointerleave="driveStop(this)">▶<span>Phải</span></button>
+                <div></div>
+                <button class="dpad-btn" data-cmd="backward" onpointerdown="driveStart('backward', this)" onpointerup="driveStop(this)" onpointerleave="driveStop(this)">▼<span>Lùi</span></button>
+                <div></div>
+            </div>
+
+            <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; border-top: 1px solid var(--border); padding-top: 14px; margin-top: 8px;">
+                <span style="font-size: 14px; font-weight: 600; color: var(--text);">Tốc độ di chuyển</span>
+                <div class="filter-tabs" id="speed-tabs">
+                    <button class="filter-tab" onclick="setDriveSpeed(35, this)">Chậm</button>
+                    <button class="filter-tab active" onclick="setDriveSpeed(55, this)">Vừa phải</button>
+                    <button class="filter-tab" onclick="setDriveSpeed(80, this)">Nhanh</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Simple Arm Control -->
+    <div class="card">
+        <div class="card-header" style="margin-bottom: 10px;">
+            <h3 class="card-title">Cánh tay gắp hàng</h3>
+        </div>
+
+        <div class="arm-row">
+            <div class="arm-row-label">
+                <strong>Tầm vươn</strong>
+            </div>
+            <div class="arm-row-btns">
+                <button class="btn btn-secondary btn-sm" onpointerdown="armJog('elbow', 1)" onpointerup="armStop('elbow')" onpointerleave="armStop('elbow')">Vươn ra</button>
+                <button class="btn btn-secondary btn-sm" onpointerdown="armJog('elbow', -1)" onpointerup="armStop('elbow')" onpointerleave="armStop('elbow')">Thu về</button>
+            </div>
+        </div>
+
+        <div class="arm-row">
+            <div class="arm-row-label">
+                <strong>Độ cao</strong>
+            </div>
+            <div class="arm-row-btns">
+                <button class="btn btn-secondary btn-sm" onpointerdown="armJog('shoulder', -1)" onpointerup="armStop('shoulder')" onpointerleave="armStop('shoulder')">Nâng lên</button>
+                <button class="btn btn-secondary btn-sm" onpointerdown="armJog('shoulder', 1)" onpointerup="armStop('shoulder')" onpointerleave="armStop('shoulder')">Hạ xuống</button>
+            </div>
+        </div>
+
+        <div class="arm-row">
+            <div class="arm-row-label">
+                <strong>Mỏ kẹp</strong>
+            </div>
+            <div class="arm-row-btns">
+                <button class="btn btn-soft btn-sm" onclick="gripAction(true)">Kẹp</button>
+                <button class="btn btn-secondary btn-sm" onclick="gripAction(false)">Nhả</button>
+            </div>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border);">
+            <button class="btn btn-primary" onclick="autoPickup()">Tự động gắp hàng</button>
+            <button class="btn btn-secondary" onclick="resetArmHome()">Về vị trí nghỉ</button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let driveSpeed = 55;
+let smartVisionOn = false;
+let activeDriveCmd = null;
+
+function setDriveSpeed(speed, btn) {
+    driveSpeed = speed;
+    document.querySelectorAll('#speed-tabs .filter-tab').forEach(b => b.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+    const label = speed <= 40 ? 'chậm' : speed <= 65 ? 'vừa phải' : 'nhanh';
+    AppUI.notify(`Đã chuyển tốc độ xe sang mức ${label}.`, 'info');
+}
+
+function toggleSmartVision() {
+    smartVisionOn = !smartVisionOn;
+    const img = document.getElementById('live-camera-img');
+    const btn = document.getElementById('btn-toggle-vision');
+    if (smartVisionOn) {
+        img.src = '/api/camera/ai_stream?t=' + Date.now();
+        btn.textContent = 'Tắt nhận diện đồ vật';
+        btn.classList.add('btn-soft');
+        AppUI.notify('Đã bật chế độ tự động nhận diện đồ vật trên camera.', 'info');
+    } else {
+        img.src = '/video_feed?t=' + Date.now();
+        btn.textContent = 'Bật nhận diện đồ vật';
+        btn.classList.remove('btn-soft');
+        AppUI.notify('Đã chuyển về chế độ xem camera thông thường.', 'info');
+    }
+}
+
+async function driveStart(cmd, btn) {
+    if (activeDriveCmd === cmd) return;
+    activeDriveCmd = cmd;
+    if (btn) btn.classList.add('pressed');
+    const badge = document.getElementById('drive-state-badge');
+    const labels = {
+        forward: 'Xe đang tiến lên',
+        backward: 'Xe đang lùi lại',
+        left: 'Xe đang rẽ trái',
+        right: 'Xe đang rẽ phải'
+    };
+    if (badge) badge.textContent = labels[cmd] || 'Xe đang chạy';
+    try {
+        await fetch(`/control?cmd=${cmd}&speed=${driveSpeed}`);
+    } catch (e) {}
+}
+
+async function driveStop(btn) {
+    if (btn) btn.classList.remove('pressed');
+    if (activeDriveCmd === null && btn) return;
+    activeDriveCmd = null;
+    const badge = document.getElementById('drive-state-badge');
+    if (badge) badge.textContent = 'Xe đang dừng';
+    try {
+        await fetch('/control?cmd=stop&speed=0');
+    } catch (e) {}
+}
+
+async function armJog(servo, dir) {
+    try {
+        await fetch('/api/arm/jog', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ servo, dir, speed: 45 })
+        });
+    } catch (e) {}
+}
+
+async function armStop(servo) {
+    try {
+        await fetch('/api/arm/stop', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ servo })
+        });
+    } catch (e) {}
+}
+
+async function gripAction(shouldClamp) {
+    try {
+        await AppUI.request('/api/arm/servo', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ servo_name: 'gripper', angle: shouldClamp ? 85 : 0, seconds: 0.45 })
+        });
+        if (shouldClamp) {
+            await fetch('/api/arm/gripper_hold', { method: 'POST' });
+            AppUI.notify('Mỏ kẹp đã kẹp giữ hàng chắc chắn.', 'success');
+        } else {
+            AppUI.notify('Mỏ kẹp đã mở ra để nhả hàng.', 'info');
+        }
+    } catch (e) {
+        AppUI.notify('Không thể điều khiển mỏ kẹp lúc này.', 'error');
+    }
+}
+
+async function autoPickup() {
+    try {
+        await AppUI.request('/api/arm/pickup_sequence', { method: 'POST' });
+        AppUI.notify('Cánh tay robot đang tự động thực hiện thao tác gắp hàng.', 'success');
+    } catch (e) {
+        AppUI.notify(e.message, 'error');
+    }
+}
+
+async function resetArmHome() {
+    try {
+        await AppUI.request('/api/arm/home', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ seconds: 0.8 })
+        });
+        AppUI.notify('Đã thu gọn cánh tay về vị trí nghỉ an toàn.', 'success');
+    } catch (e) {
+        AppUI.notify('Không thể thu cánh tay lúc này.', 'error');
+    }
+}
+
+// Keyboard driving (Arrow keys & WASD)
+const keyMap = {
+    ArrowUp: 'forward', w: 'forward', W: 'forward',
+    ArrowDown: 'backward', s: 'backward', S: 'backward',
+    ArrowLeft: 'left', a: 'left', A: 'left',
+    ArrowRight: 'right', d: 'right', D: 'right'
+};
+window.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+    if (keyMap[e.key]) {
+        e.preventDefault();
+        const btn = document.querySelector(`.dpad-btn[data-cmd="${keyMap[e.key]}"]`);
+        driveStart(keyMap[e.key], btn);
+    }
+});
+window.addEventListener('keyup', (e) => {
+    if (keyMap[e.key]) {
+        const btn = document.querySelector(`.dpad-btn[data-cmd="${keyMap[e.key]}"]`);
+        driveStop(btn);
+    }
+});
+
+// Auto-stop camera immediately when switching browser tab or leaving /robot page
+function startCameraStream() {
+    const img = document.getElementById('live-camera-img');
+    if (!img) return;
+    img.src = (smartVisionOn ? '/api/camera/ai_stream?t=' : '/video_feed?t=') + Date.now();
+}
+
+function stopCameraStream() {
+    const img = document.getElementById('live-camera-img');
+    if (img) {
+        img.removeAttribute('src');
+    }
+    if (navigator.sendBeacon) {
+        navigator.sendBeacon('/api/camera/stop');
+    } else {
+        fetch('/api/camera/stop', { method: 'POST', keepalive: true }).catch(() => {});
+    }
+}
+
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+        stopCameraStream();
+    } else {
+        startCameraStream();
+    }
+});
+
+window.addEventListener('pagehide', stopCameraStream);
+window.addEventListener('beforeunload', stopCameraStream);
+document.querySelectorAll('a.nav-item').forEach(link => {
+    link.addEventListener('click', stopCameraStream);
+});
+</script>
+{% endblock %}

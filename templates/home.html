@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+
+{% block content %}
+<section class="hero-banner" style="padding: 22px 26px; margin-bottom: 18px;">
+    <div>
+        <h3 style="font-size: 20px; margin-bottom: 4px;">Xin chào!</h3>
+        <p id="home-status-summary" style="font-size: 14px;">Robot đang sẵn sàng tại Điểm xuất phát.</p>
+    </div>
+    <div class="hero-actions">
+        <a href="/dashboard" class="btn btn-white btn-sm">Mở kho hàng</a>
+        <a href="/assistant" class="btn btn-outline-white btn-sm">Hỏi trợ lý</a>
+    </div>
+</section>
+
+<section class="grid-3" style="margin-bottom: 18px;">
+    <div class="stat-card" style="padding: 16px 18px;">
+        <div class="stat-label">Khu vực kho</div>
+        <div class="stat-value" id="stat-warehouses">4</div>
+    </div>
+    <div class="stat-card" style="padding: 16px 18px;">
+        <div class="stat-label">Mặt hàng</div>
+        <div class="stat-value" id="stat-items">0</div>
+    </div>
+    <div class="stat-card" style="padding: 16px 18px;">
+        <div class="stat-label">Tổng tồn kho</div>
+        <div class="stat-value" id="stat-qty">0</div>
+    </div>
+</section>
+
+<section class="grid-2" style="margin-bottom: 18px;">
+    <a href="/dashboard" class="action-tile" style="flex-direction: row; align-items: center; gap: 14px; padding: 16px 18px;">
+        <span style="width: 40px; height: 40px; border-radius: 10px; background: var(--primary-soft); color: var(--primary); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+        </span>
+        <div>
+            <div class="action-tile-title">Quản lý kho</div>
+            <div class="action-tile-desc">Xem, thêm &amp; lấy hàng</div>
+        </div>
+    </a>
+
+    <a href="/map" class="action-tile" style="flex-direction: row; align-items: center; gap: 14px; padding: 16px 18px;">
+        <span style="width: 40px; height: 40px; border-radius: 10px; background: var(--success-soft); color: var(--success); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" x2="9" y1="3" y2="18"/><line x1="15" x2="15" y1="6" y2="21"/></svg>
+        </span>
+        <div>
+            <div class="action-tile-title">Bản đồ &amp; Lộ trình</div>
+            <div class="action-tile-desc">Chọn điểm đến cho robot</div>
+        </div>
+    </a>
+
+    <a href="/robot" class="action-tile" style="flex-direction: row; align-items: center; gap: 14px; padding: 16px 18px;">
+        <span style="width: 40px; height: 40px; border-radius: 10px; background: var(--warning-soft); color: var(--warning); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="10" rx="2"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/><path d="M12 8V4"/><circle cx="12" cy="3" r="1"/></svg>
+        </span>
+        <div>
+            <div class="action-tile-title">Điều khiển Robot</div>
+            <div class="action-tile-desc">Camera, lái xe &amp; gắp hàng</div>
+        </div>
+    </a>
+
+    <a href="/assistant" class="action-tile" style="flex-direction: row; align-items: center; gap: 14px; padding: 16px 18px;">
+        <span style="width: 40px; height: 40px; border-radius: 10px; background: #f1f5f9; color: var(--text); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        </span>
+        <div>
+            <div class="action-tile-title">Trợ lý ảo</div>
+            <div class="action-tile-desc">Hỏi tồn kho &amp; ra lệnh</div>
+        </div>
+    </a>
+</section>
+
+<section class="card" style="padding: 18px 20px;">
+    <div class="card-header" style="margin-bottom: 10px;">
+        <h3 class="card-title">Hoạt động gần đây</h3>
+        <a href="/history" class="btn btn-secondary btn-sm">Xem tất cả</a>
+    </div>
+    <div id="home-recent-logs" class="timeline-list">
+        <div style="padding: 16px 0; text-align: center; color: var(--text-muted); font-size: 14px;">
+            Chưa có hoạt động nào.
+        </div>
+    </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadHomeSummary() {
+    try {
+        const [whRes, itemRes, activeRes, logRes] = await Promise.all([
+            fetch('/api/warehouses').then(r => r.json()),
+            fetch('/api/items').then(r => r.json()),
+            fetch('/api/missions/active').then(r => r.json()),
+            fetch('/api/logs').then(r => r.json())
+        ]);
+
+        const warehouses = whRes.data || [];
+        const items = itemRes.items || [];
+        const totalQty = items.reduce((sum, it) => sum + (Number(it.quantity) || 0), 0);
+
+        document.getElementById('stat-warehouses').textContent = warehouses.length || 4;
+        document.getElementById('stat-items').textContent = items.length;
+        document.getElementById('stat-qty').textContent = totalQty;
+
+        const telemetry = activeRes.data && activeRes.data.telemetry ? activeRes.data.telemetry : {};
+        const st = AppUI.friendlyStatus(telemetry.status);
+        const loc = AppUI.friendlyLocation(telemetry.current_node);
+        document.getElementById('home-status-summary').textContent = `Robot ${st.text.toLowerCase()} tại ${loc}.`;
+
+        const logs = (logRes.logs || []).slice(0, 4);
+        const container = document.getElementById('home-recent-logs');
+        if (!logs.length) {
+            container.innerHTML = `<div style="padding: 16px 0; text-align: center; color: var(--text-muted); font-size: 14px;">Chưa có hoạt động nào.</div>`;
+        } else {
+            container.innerHTML = logs.map(l => {
+                const actionText = l.action_type === 'PICKUP' ? 'Lấy hàng' : 'Cập nhật kho';
+                const itemName = l.item_name || 'Sản phẩm';
+                return `
+                    <div class="timeline-item" style="padding: 10px 0;">
+                        <div class="timeline-title">${actionText}: ${itemName}</div>
+                        <div class="timeline-time">${AppUI.formatTime(l.timestamp)}</div>
+                    </div>
+                `;
+            }).join('');
+        }
+    } catch (e) {
+        // Keep clean defaults
+    }
+}
+
+document.addEventListener('DOMContentLoaded', loadHomeSummary);
+</script>
+{% endblock %}

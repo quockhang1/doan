@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ page_title }} — Quản Lý Kho Thông Minh</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+    <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+    <div id="sidebar-overlay" class="sidebar-overlay" onclick="toggleMobileMenu(true)"></div>
+
+    <div class="app-shell">
+        <aside id="sidebar" class="sidebar">
+            <div class="brand">
+                <div class="brand-mark">K</div>
+                <div class="brand-text">
+                    <h1>Kho Thông Minh</h1>
+                    <span>Trợ lý vận hành &amp; Robot</span>
+                </div>
+            </div>
+
+            <nav class="nav-list" aria-label="Điều hướng chính">
+                <a href="/home" class="nav-item {% if active_page == 'home' %}active{% endif %}">
+                    <span class="nav-icon">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 10v10h14V10"/></svg>
+                    </span>
+                    Trang chủ
+                </a>
+                <a href="/dashboard" class="nav-item {% if active_page == 'dashboard' %}active{% endif %}">
+                    <span class="nav-icon">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+                    </span>
+                    Quản lý kho
+                </a>
+                <a href="/map" class="nav-item {% if active_page == 'map' %}active{% endif %}">
+                    <span class="nav-icon">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" x2="9" y1="3" y2="18"/><line x1="15" x2="15" y1="6" y2="21"/></svg>
+                    </span>
+                    Bản đồ &amp; Lộ trình
+                </a>
+                <a href="/robot" class="nav-item {% if active_page == 'robot' %}active{% endif %}">
+                    <span class="nav-icon">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="10" rx="2"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/><path d="M12 8V4"/><circle cx="12" cy="3" r="1"/></svg>
+                    </span>
+                    Điều khiển Robot
+                </a>
+                <a href="/assistant" class="nav-item {% if active_page == 'assistant' %}active{% endif %}">
+                    <span class="nav-icon">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                    </span>
+                    Trợ lý ảo
+                </a>
+                <a href="/history" class="nav-item {% if active_page == 'history' %}active{% endif %}">
+                    <span class="nav-icon">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                    </span>
+                    Lịch sử hoạt động
+                </a>
+            </nav>
+
+            <div class="sidebar-footer">
+                <div class="robot-status-card">
+                    <div class="status-row">
+                        <span id="global-status-dot" class="status-dot"></span>
+                        <span id="global-status-text">Đang sẵn sàng</span>
+                    </div>
+                    <div id="global-status-sub" class="status-sub">Vị trí hiện tại: Kho D</div>
+                </div>
+            </div>
+        </aside>
+
+        <div class="main-wrap">
+            <header class="topbar">
+                <div class="topbar-left">
+                    <button class="mobile-menu-btn" onclick="toggleMobileMenu()" aria-label="Mở menu">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+                    </button>
+                    <div class="page-title-bar">
+                        <h2>{{ page_title }}</h2>
+                        <p>{{ page_subtitle }}</p>
+                    </div>
+                </div>
+                <div class="topbar-actions">
+                    <button class="btn btn-danger-soft btn-sm" onclick="emergencyStopAll()">Dừng khẩn cấp</button>
+                </div>
+            </header>
+
+            <main class="page-content">
+                {% block content %}{% endblock %}
+            </main>
+        </div>
+    </div>
+
+    <script src="/static/js/app.js"></script>
+    {% block scripts %}{% endblock %}
+</body>
+</html>
