@@ -4611,6 +4611,50 @@ def page_history():
         page_subtitle="Theo dõi các lần xuất nhập hàng và những chuyến đi của robot"
     )
 
+def ensure_https_cert(ip_addr):
+    """Auto-generates a local self-signed TLS cert (using openssl) for HTTPS phone mic support."""
+    import subprocess
+    cert_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "certs")
+    os.makedirs(cert_dir, exist_ok=True)
+    cert_path = os.path.join(cert_dir, "server.crt")
+    key_path = os.path.join(cert_dir, "server.key")
+    if os.path.exists(cert_path) and os.path.exists(key_path):
+        return cert_path, key_path
+    try:
+        subprocess.run(
+            [
+                "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                "-keyout", key_path, "-out", cert_path,
+                "-days", "365",
+                "-subj", f"/CN={ip_addr}"
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return cert_path, key_path
+    except Exception as e:
+        print(f"[HTTPS] Không thể tự tạo chứng chỉ TLS (cần openssl): {e}")
+        return None, None
+
+
+def start_https_server(ip_addr, port=5443):
+    """Starts parallel HTTPS server on port 5443 so mobile browsers allow Microphone access."""
+    cert_path, key_path = ensure_https_cert(ip_addr)
+    if not cert_path or not key_path:
+        return
+    try:
+        import ssl
+        from werkzeug.serving import make_server
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(cert_path, key_path)
+        srv = make_server("0.0.0.0", port, app, threaded=True, ssl_context=ctx)
+        print(f"[SMART WAREHOUSE HTTPS] Mobile Mic URL: https://{ip_addr}:{port}/home")
+        srv.serve_forever()
+    except Exception as e:
+        print(f"[HTTPS] Không khởi động được cổng {port}: {e}")
+
+
 if __name__ == "__main__":
     init_gpio()
     init_oled()
@@ -4619,6 +4663,9 @@ if __name__ == "__main__":
 
     wd_thread = threading.Thread(target=watchdog_loop, daemon=True)
     wd_thread.start()
+
+    https_thread = threading.Thread(target=start_https_server, args=(ip, 5443), daemon=True)
+    https_thread.start()
 
     try:
         print(f"[SMART WAREHOUSE MASTER SERVER] Starting on http://0.0.0.0:5000")

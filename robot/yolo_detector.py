@@ -42,16 +42,20 @@ DEFAULT_PT_PATH = os.path.join(MODELS_DIR, "yolov8n.pt")
 ROOT_PT_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "yolov8n.pt")
 
 # Open Images V7 graspable box / package classes (priority targets for robotic arm)
+# Includes brown cardboard boxes (62) AND sleek printed rectangular product boxes (339, 54, 516, 355)
 OIV7_BOX_CLASSES = {
     62: ("box", "Hộp hàng", "Hop hang"),
     130: ("container", "Hộp đựng", "Hop dung"),
+    339: ("product box", "Hộp hàng", "Hop hang"),
+    54: ("flat box", "Hộp hàng", "Hop hang"),
+    516: ("retail box", "Hộp hàng", "Hop hang"),
+    355: ("package", "Hộp hàng", "Hop hang"),
+    377: ("small box", "Hộp nhỏ", "Hop nho"),
+    503: ("large box", "Hộp lớn", "Hop lon"),
+    66: ("case box", "Hộp xách", "Hop xach"),
+    318: ("package bag", "Kiện hàng", "Kien hang"),
     535: ("tin can", "Hộp trụ", "Hop tru"),
     57: ("bottle", "Chai hàng", "Chai hang"),
-    503: ("suitcase", "Hộp lớn", "Hop lon"),
-    66: ("briefcase", "Hộp xách", "Hop xach"),
-    318: ("luggage and bags", "Kiện hàng", "Kien hang"),
-    377: ("pencil case", "Hộp nhỏ", "Hop nho"),
-    54: ("book", "Hộp phẳng / Sách", "Hop / Sach"),
 }
 
 # Standard 80 COCO classes in exact YOLOv8 index order

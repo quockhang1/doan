@@ -124,7 +124,12 @@ async function toggleVoice() {
     }
 
     if (!window.isSecureContext) {
-        AppUI.notify('Trình duyệt chặn micro khi truy cập qua địa chỉ IP HTTP. Hãy mở bằng localhost hoặc dùng micro trên bàn phím điện thoại.', 'warning');
+        const httpsUrl = `https://${window.location.hostname}:5443${window.location.pathname}`;
+        if (confirm('Trình duyệt điện thoại yêu cầu kết nối bảo mật (HTTPS) để bật Micro. Chuyển sang chế độ HTTPS ngay bây giờ?')) {
+            window.location.href = httpsUrl;
+        } else {
+            AppUI.notify('Bạn có thể mở bằng cổng HTTPS (:5443) hoặc dùng micro trên bàn phím điện thoại.', 'warning');
+        }
         return;
     }
 

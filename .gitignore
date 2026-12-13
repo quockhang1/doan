@@ -17,6 +17,7 @@ warehouse.db
 *.db
 .env
 backend/agent_config.json
+certs/
 pi_camera_test.jpg
 
 # Unrelated Study Material / Report / Slide / KiCad / Gerber Artifacts
