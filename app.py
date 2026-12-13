@@ -941,6 +941,11 @@ def _auto_grip_box_worker():
                 time.sleep(0.20)
                 target, fw, fh = grab_best_box()
             if target is None:
+                dist_cm = safety_monitor.get_status().get("distance_cm", 999)
+                if dist_cm is not None and dist_cm <= 22:
+                    # Box is right in front of the ultrasonic sensor (too close for full-frame YOLO)
+                    target = {"dx_norm": 0.0, "area_ratio": 0.45, "center": [fw // 2, int(fh * 0.65)]}
+                    break
                 stop_motors()
                 _set_auto_grip_state(running=False, stage="NOT_FOUND", message="Chưa thấy hộp hàng nào trước camera để gắp.", success=False)
                 return

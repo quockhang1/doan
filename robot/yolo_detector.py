@@ -143,7 +143,7 @@ BOX_PALETTE = [
 class YoloV8Detector:
     """Thread-safe YOLOv8n object detector with OpenCV ONNX + Ultralytics support."""
 
-    def __init__(self, conf_threshold=0.14, iou_threshold=0.45, input_size=320, box_only=True):
+    def __init__(self, conf_threshold=0.12, iou_threshold=0.45, input_size=320, box_only=True):
         self.conf_threshold = float(conf_threshold)
         self.iou_threshold = float(iou_threshold)
         self.input_size = int(input_size)
@@ -161,6 +161,8 @@ class YoloV8Detector:
 
         self.last_detections = []
         self.last_grasp_target = None
+        self.last_valid_target = None
+        self.last_valid_time = 0.0
         self.last_inference_ms = 0.0
         self.last_scan_time = 0.0
 
@@ -323,8 +325,8 @@ class YoloV8Detector:
             for i in np.array(idxs).flatten():
                 bx, by, bw, bh = nms_boxes[i]
                 area_ratio = round((bw * bh) / max(1.0, float(w0 * h0)), 4)
-                # Filter out tiny noise (<1%) or full-frame background (>78%)
-                if area_ratio < 0.01 or area_ratio > 0.78:
+                # Filter out tiny noise (<1%) while ALLOWING close-up boxes up to 96% of frame
+                if area_ratio < 0.01 or area_ratio > 0.96:
                     continue
 
                 cid = nms_cids[i]
@@ -397,8 +399,84 @@ class YoloV8Detector:
         detections.sort(key=lambda d: d["confidence"], reverse=True)
         return detections
 
+    def _detect_closeup_fallback(self, frame_bgr):
+        """
+        Close-range box fallback (<22 cm) when the box fills the camera view so YOLO loses whole-object context.
+        Uses ultrasonic sensor distance + central foreground region / recent target memory.
+        """
+        h0, w0 = frame_bgr.shape[:2]
+        dist_cm = None
+        try:
+            from robot.localizer import safety_monitor
+            dist_cm = safety_monitor.get_status().get("distance_cm")
+        except Exception:
+            dist_cm = None
+
+        is_very_close = (dist_cm is not None and 2.0 <= float(dist_cm) <= 22.0)
+        recently_seen = (self.last_valid_target is not None and (time.time() - self.last_valid_time) <= 2.5)
+
+        if not is_very_close and not recently_seen:
+            return []
+
+        # Estimate close-up box bounds via largest central/lower contour or recent target box
+        bbox = None
+        try:
+            gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
+            blur = cv2.GaussianBlur(gray, (7, 7), 0)
+            edges = cv2.Canny(blur, 30, 100)
+            kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (9, 9))
+            closed = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, kernel, iterations=2)
+            cnts, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            best_area = 0
+            for c in cnts:
+                x, y, bw, bh = cv2.boundingRect(c)
+                a = bw * bh
+                ratio = a / max(1.0, float(w0 * h0))
+                if 0.12 <= ratio <= 0.96 and a > best_area:
+                    best_area = a
+                    bbox = [x, y, x + bw, y + bh]
+        except Exception:
+            bbox = None
+
+        if bbox is None:
+            if self.last_valid_target is not None:
+                bbox = list(self.last_valid_target["bbox"])
+            else:
+                bbox = [int(w0 * 0.18), int(h0 * 0.22), int(w0 * 0.82), int(h0 * 0.92)]
+
+        x1, y1, x2, y2 = bbox
+        cx_px = int((x1 + x2) / 2)
+        cy_px = int((y1 + y2) / 2)
+        dx_norm = round((cx_px - (w0 / 2.0)) / max(1.0, (w0 / 2.0)), 3)
+        area_ratio = round(((x2 - x1) * (y2 - y1)) / max(1.0, float(w0 * h0)), 4)
+
+        if is_very_close:
+            guidance = "Hộp ở rất gần — sẵn sàng kẹp"
+            alignment = "CENTERED" if abs(dx_norm) <= 0.20 else ("LEFT" if dx_norm < 0 else "RIGHT")
+        else:
+            alignment = "CENTERED" if abs(dx_norm) <= 0.16 else ("LEFT" if dx_norm < 0 else "RIGHT")
+            guidance = "Thẳng tâm — sẵn sàng gắp" if alignment == "CENTERED" else (
+                "Hộp lệch trái — xoay nhẹ sang trái" if alignment == "LEFT" else "Hộp lệch phải — xoay nhẹ sang phải"
+            )
+
+        return [{
+            "class_id": 62,
+            "label": "closeup_box",
+            "label_vi": "Hộp hàng (cận cảnh)",
+            "label_ascii": "Hop gan",
+            "is_box": True,
+            "is_closeup": True,
+            "confidence": 0.90 if is_very_close else 0.50,
+            "bbox": bbox,
+            "center": [cx_px, cy_px],
+            "dx_norm": dx_norm,
+            "area_ratio": area_ratio,
+            "alignment": alignment,
+            "guidance_vi": guidance,
+        }]
+
     def detect(self, frame_bgr, conf_threshold=None):
-        """Runs YOLOv8 detection on a BGR numpy frame and returns detection list."""
+        """Runs YOLOv8 detection on a BGR numpy frame with close-range fallback."""
         if frame_bgr is None or not HAS_CV2:
             return []
         if not self.ensure_loaded():
@@ -413,6 +491,13 @@ class YoloV8Detector:
                 dets = self._detect_ultralytics(frame_bgr, conf)
             else:
                 dets = []
+
+            if dets:
+                self.last_valid_target = dict(dets[0])
+                self.last_valid_time = time.time()
+            else:
+                dets = self._detect_closeup_fallback(frame_bgr)
+
             self.last_inference_ms = round((time.perf_counter() - t0) * 1000.0, 1)
             self.last_detections = dets
             self.last_grasp_target = dets[0] if dets else None
@@ -482,4 +567,4 @@ class YoloV8Detector:
         }
 
 
-yolo_detector = YoloV8Detector(conf_threshold=0.14, iou_threshold=0.45, input_size=320, box_only=True)
+yolo_detector = YoloV8Detector(conf_threshold=0.12, iou_threshold=0.45, input_size=320, box_only=True)
