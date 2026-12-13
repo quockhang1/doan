@@ -600,7 +600,7 @@ def api_kinematics_execute_route():
 def api_kinematics_emergency_stop():
     global auto_grip_abort
     auto_grip_abort = True
-    stop_motors()
+    update_command("stop", 0)
     arm_driver.stop_servo(None)
     res = kinematics_engine.emergency_stop()
     return jsonify(res)
@@ -947,7 +947,7 @@ def _auto_grip_box_worker():
                 if dist_cm is not None and dist_cm <= 22:
                     target = {"dx_norm": 0.0, "area_ratio": 0.45, "center": [fw // 2, int(fh * 0.65)]}
                     break
-                stop_motors()
+                update_command("stop", 0)
                 _set_auto_grip_state(running=False, stage="NOT_FOUND", message="Chưa thấy hộp hàng nào trước camera để gắp.", success=False)
                 return
 
@@ -961,13 +961,13 @@ def _auto_grip_box_worker():
             _set_auto_grip_state(stage="ALIGNING", message=f"Đang xoay nhẹ sang {dir_vi} để căn giữa hộp...")
             update_command(turn_cmd, 38)
             time.sleep(pulse_s)
-            stop_motors()
+            update_command("stop", 0)
             time.sleep(0.25)
 
         # Phase 2: Approach gently if box is still far
         for _ in range(3):
             if auto_grip_abort:
-                stop_motors()
+                update_command("stop", 0)
                 _set_auto_grip_state(running=False, stage="ABORTED", message="Đã dừng thao tác gắp hộp.", success=False)
                 return
             target, fw, fh = grab_best_box()
@@ -980,10 +980,10 @@ def _auto_grip_box_worker():
             _set_auto_grip_state(stage="APPROACHING", message="Đang tiến nhẹ lại gần hộp hàng...")
             update_command("forward", 35)
             time.sleep(0.18)
-            stop_motors()
+            update_command("stop", 0)
             time.sleep(0.25)
 
-        stop_motors()
+        update_command("stop", 0)
         if auto_grip_abort:
             _set_auto_grip_state(running=False, stage="ABORTED", message="Đã dừng thao tác gắp hộp.", success=False)
             return
@@ -1025,10 +1025,10 @@ def _auto_grip_box_worker():
 
         _set_auto_grip_state(running=False, stage="DONE", message="Đã căn chỉnh, kẹp chắc và nhấc hộp hàng thành công!", success=True)
     except Exception as e:
-        stop_motors()
+        update_command("stop", 0)
         _set_auto_grip_state(running=False, stage="ERROR", message=f"Không thể hoàn thành thao tác gắp: {e}", success=False)
     finally:
-        stop_motors()
+        update_command("stop", 0)
         robot_camera._ai_pause_until = 0.0
         if acquired_cam:
             robot_camera.release_viewer()
@@ -1053,7 +1053,7 @@ def api_arm_auto_grip_stop():
     """Immediately cancels active auto-grip sequence and stops motors/arm."""
     global auto_grip_abort
     auto_grip_abort = True
-    stop_motors()
+    update_command("stop", 0)
     arm_driver.stop_servo(None)
     _set_auto_grip_state(running=False, stage="STOPPED", message="Đã dừng tự động gắp hộp.", success=False)
     return jsonify({"status": "success", "running": False, "message": "Đã dừng tự động gắp hộp."})

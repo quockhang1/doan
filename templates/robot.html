@@ -136,7 +136,7 @@ function toggleSmartVision() {
 }
 
 async function pollBoxDetection() {
-    if (!smartVisionOn || document.hidden || activeDriveCmd || activeArmServo) return;
+    if (!smartVisionOn || document.hidden || activeDriveCmd || activeArmServo || autoGripActive) return;
     const bar = document.getElementById('vision-status-bar');
     if (!bar) return;
     try {
