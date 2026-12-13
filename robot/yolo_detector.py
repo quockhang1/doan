@@ -49,6 +49,9 @@ OIV7_BOX_CLASSES = {
     57: ("bottle", "Chai hàng", "Chai hang"),
     503: ("suitcase", "Hộp lớn", "Hop lon"),
     66: ("briefcase", "Hộp xách", "Hop xach"),
+    318: ("luggage and bags", "Kiện hàng", "Kien hang"),
+    377: ("pencil case", "Hộp nhỏ", "Hop nho"),
+    54: ("book", "Hộp phẳng / Sách", "Hop / Sach"),
 }
 
 # Standard 80 COCO classes in exact YOLOv8 index order
@@ -138,7 +141,7 @@ BOX_PALETTE = [
 class YoloV8Detector:
     """Thread-safe YOLOv8n object detector with OpenCV ONNX + Ultralytics support."""
 
-    def __init__(self, conf_threshold=0.28, iou_threshold=0.45, input_size=320, box_only=True):
+    def __init__(self, conf_threshold=0.18, iou_threshold=0.45, input_size=320, box_only=True):
         self.conf_threshold = float(conf_threshold)
         self.iou_threshold = float(iou_threshold)
         self.input_size = int(input_size)
@@ -468,4 +471,4 @@ class YoloV8Detector:
         }
 
 
-yolo_detector = YoloV8Detector(conf_threshold=0.28, iou_threshold=0.45, input_size=320, box_only=True)
+yolo_detector = YoloV8Detector(conf_threshold=0.18, iou_threshold=0.45, input_size=320, box_only=True)

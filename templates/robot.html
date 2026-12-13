@@ -7,10 +7,13 @@
         <div class="card">
             <div class="card-header" style="margin-bottom: 12px;">
                 <h3 class="card-title">Camera trực tiếp</h3>
-                <button class="btn btn-secondary btn-sm" id="btn-toggle-vision" onclick="toggleSmartVision()">Nhận diện đồ vật</button>
+                <button class="btn btn-soft btn-sm" id="btn-toggle-vision" onclick="toggleSmartVision()">Nhận diện hộp: Bật</button>
             </div>
             <div class="camera-frame">
-                <img id="live-camera-img" src="/video_feed" alt="Hình ảnh trực tiếp từ camera của robot">
+                <img id="live-camera-img" src="/api/camera/ai_stream" alt="Hình ảnh trực tiếp từ camera của robot">
+            </div>
+            <div id="vision-status-bar" class="vision-status-bar">
+                Đang tìm hộp hàng trước camera...
             </div>
         </div>
 
@@ -22,13 +25,13 @@
 
             <div class="dpad-grid">
                 <div></div>
-                <button class="dpad-btn" data-cmd="forward" onpointerdown="driveStart('forward', this)" onpointerup="driveStop(this)" onpointerleave="driveStop(this)">▲<span>Tiến</span></button>
+                <button class="dpad-btn" data-cmd="forward" onpointerdown="driveStart('forward', this)" onpointerup="driveStop(this)" onpointerleave="driveStop(this)" onpointercancel="driveStop(this)">▲<span>Tiến</span></button>
                 <div></div>
-                <button class="dpad-btn" data-cmd="left" onpointerdown="driveStart('left', this)" onpointerup="driveStop(this)" onpointerleave="driveStop(this)">◀<span>Trái</span></button>
+                <button class="dpad-btn" data-cmd="left" onpointerdown="driveStart('left', this)" onpointerup="driveStop(this)" onpointerleave="driveStop(this)" onpointercancel="driveStop(this)">◀<span>Trái</span></button>
                 <button class="dpad-btn dpad-stop" onclick="driveStop()">■<span>Dừng</span></button>
-                <button class="dpad-btn" data-cmd="right" onpointerdown="driveStart('right', this)" onpointerup="driveStop(this)" onpointerleave="driveStop(this)">▶<span>Phải</span></button>
+                <button class="dpad-btn" data-cmd="right" onpointerdown="driveStart('right', this)" onpointerup="driveStop(this)" onpointerleave="driveStop(this)" onpointercancel="driveStop(this)">▶<span>Phải</span></button>
                 <div></div>
-                <button class="dpad-btn" data-cmd="backward" onpointerdown="driveStart('backward', this)" onpointerup="driveStop(this)" onpointerleave="driveStop(this)">▼<span>Lùi</span></button>
+                <button class="dpad-btn" data-cmd="backward" onpointerdown="driveStart('backward', this)" onpointerup="driveStop(this)" onpointerleave="driveStop(this)" onpointercancel="driveStop(this)">▼<span>Lùi</span></button>
                 <div></div>
             </div>
 
@@ -90,8 +93,9 @@
 {% block scripts %}
 <script>
 let driveSpeed = 55;
-let smartVisionOn = false;
+let smartVisionOn = true;
 let activeDriveCmd = null;
+let visionPollTimer = null;
 
 function setDriveSpeed(speed, btn) {
     driveSpeed = speed;
@@ -105,16 +109,56 @@ function toggleSmartVision() {
     smartVisionOn = !smartVisionOn;
     const img = document.getElementById('live-camera-img');
     const btn = document.getElementById('btn-toggle-vision');
+    const bar = document.getElementById('vision-status-bar');
     if (smartVisionOn) {
         img.src = '/api/camera/ai_stream?t=' + Date.now();
-        btn.textContent = 'Tắt nhận diện đồ vật';
+        btn.textContent = 'Nhận diện hộp: Bật';
         btn.classList.add('btn-soft');
-        AppUI.notify('Đã bật chế độ tự động nhận diện đồ vật trên camera.', 'info');
+        btn.classList.remove('btn-secondary');
+        if (bar) {
+            bar.style.display = 'flex';
+            bar.className = 'vision-status-bar';
+            bar.textContent = 'Đang tìm hộp hàng trước camera...';
+        }
+        startVisionPolling();
     } else {
         img.src = '/video_feed?t=' + Date.now();
-        btn.textContent = 'Bật nhận diện đồ vật';
+        btn.textContent = 'Nhận diện hộp: Tắt';
         btn.classList.remove('btn-soft');
-        AppUI.notify('Đã chuyển về chế độ xem camera thông thường.', 'info');
+        btn.classList.add('btn-secondary');
+        if (bar) bar.style.display = 'none';
+        stopVisionPolling();
+    }
+}
+
+async function pollBoxDetection() {
+    if (!smartVisionOn || document.hidden) return;
+    const bar = document.getElementById('vision-status-bar');
+    if (!bar) return;
+    try {
+        const res = await fetch('/api/ai/detect');
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.count > 0) {
+            bar.className = 'vision-status-bar found';
+            bar.textContent = data.summary || `Đang thấy ${data.count} hộp hàng.`;
+        } else {
+            bar.className = 'vision-status-bar';
+            bar.textContent = 'Chưa thấy hộp hàng nào trước camera.';
+        }
+    } catch (e) {}
+}
+
+function startVisionPolling() {
+    stopVisionPolling();
+    pollBoxDetection();
+    visionPollTimer = setInterval(pollBoxDetection, 900);
+}
+
+function stopVisionPolling() {
+    if (visionPollTimer) {
+        clearInterval(visionPollTimer);
+        visionPollTimer = null;
     }
 }
 
@@ -233,9 +277,11 @@ function startCameraStream() {
     const img = document.getElementById('live-camera-img');
     if (!img) return;
     img.src = (smartVisionOn ? '/api/camera/ai_stream?t=' : '/video_feed?t=') + Date.now();
+    if (smartVisionOn) startVisionPolling();
 }
 
 function stopCameraStream() {
+    stopVisionPolling();
     const img = document.getElementById('live-camera-img');
     if (img) {
         img.removeAttribute('src');
@@ -247,6 +293,10 @@ function stopCameraStream() {
     }
 }
 
+document.addEventListener('DOMContentLoaded', () => {
+    if (smartVisionOn) startVisionPolling();
+});
+
 document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
         stopCameraStream();
@@ -257,7 +307,7 @@ document.addEventListener('visibilitychange', () => {
 
 window.addEventListener('pagehide', stopCameraStream);
 window.addEventListener('beforeunload', stopCameraStream);
-document.querySelectorAll('a.nav-item').forEach(link => {
+document.querySelectorAll('a.nav-item, a.bottom-nav-item').forEach(link => {
     link.addEventListener('click', stopCameraStream);
 });
 </script>

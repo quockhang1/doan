@@ -248,14 +248,14 @@ class RobotCamera:
             if frame_bgr is None:
                 # Generate dynamic synthetic image
                 frame_bgr = self._generate_simulated_frame()
-            else:
-                # Lật 180 độ (xoay lại cho đúng chiều vì camera lắp ngược trên xe)
+            elif self.backend == "PICAMERA2":
+                # Lật 180 độ khi chạy camera CSI gắn ngược trên xe Raspberry Pi
                 try:
                     if HAS_CV2:
-                        frame_bgr = cv2.flip(frame_bgr, -1)  # -1 = lật cả 2 trục (xoay 180 độ)
+                        frame_bgr = cv2.flip(frame_bgr, -1)
                     else:
                         frame_bgr = frame_bgr[::-1, ::-1, :]
-                except Exception as e_flip:
+                except Exception:
                     pass
 
             # Lưu bản raw sạch (chưa vẽ HUD) để YOLOv8 nhận diện chính xác nhất

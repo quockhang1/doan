@@ -116,17 +116,41 @@ async function saveApiKey() {
     }
 }
 
-function toggleVoice() {
-    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRec) {
-        AppUI.notify('Trình duyệt hiện tại chưa hỗ trợ nhập bằng giọng nói.', 'warning');
-        return;
-    }
+async function toggleVoice() {
     const btn = document.getElementById('voice-btn');
     if (isListening && recognition) {
         recognition.stop();
         return;
     }
+
+    if (!window.isSecureContext) {
+        AppUI.notify('Trình duyệt chặn micro khi truy cập qua địa chỉ IP HTTP. Hãy mở bằng localhost hoặc dùng micro trên bàn phím điện thoại.', 'warning');
+        return;
+    }
+
+    // Explicitly request microphone permission first so the browser shows the Allow dialog
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            stream.getTracks().forEach(track => track.stop());
+        } catch (err) {
+            if (err && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError')) {
+                AppUI.notify('Bạn chưa cho phép quyền Micro. Hãy bấm biểu tượng ổ khóa trên thanh địa chỉ để cấp quyền Micro.', 'warning');
+            } else if (err && err.name === 'NotFoundError') {
+                AppUI.notify('Không tìm thấy thiết bị Micro trên máy này.', 'warning');
+            } else {
+                AppUI.notify('Không thể mở Micro lúc này, vui lòng kiểm tra quyền trình duyệt.', 'warning');
+            }
+            return;
+        }
+    }
+
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+        AppUI.notify('Trình duyệt hiện tại chưa hỗ trợ nhận diện giọng nói trực tiếp. Bạn có thể dùng nút micro trên bàn phím điện thoại.', 'warning');
+        return;
+    }
+
     recognition = new SpeechRec();
     recognition.lang = 'vi-VN';
     recognition.interimResults = false;
@@ -138,16 +162,24 @@ function toggleVoice() {
         btn.title = 'Đang nghe... (bấm để dừng)';
         btn.classList.add('btn-danger-soft');
         btn.classList.remove('btn-secondary');
+        AppUI.notify('Đang nghe... Hãy nói yêu cầu của bạn.', 'info');
     };
     recognition.onresult = (event) => {
         const transcript = event.results[0][0].transcript;
         if (transcript) {
-            document.getElementById('chat-input').value = transcript;
+            document.getElementById('chat-input').value = '';
             submitChat(transcript);
         }
     };
-    recognition.onerror = () => {
-        AppUI.notify('Chưa nghe rõ giọng nói hoặc micro chưa được cấp quyền.', 'warning');
+    recognition.onerror = (event) => {
+        const code = event && event.error ? event.error : '';
+        if (code === 'not-allowed' || code === 'service-not-allowed') {
+            AppUI.notify('Quyền Micro đang bị chặn. Hãy cấp quyền Micro cho trang web này.', 'warning');
+        } else if (code === 'no-speech') {
+            AppUI.notify('Chưa nghe thấy giọng nói, bạn thử nói lại nhé.', 'info');
+        } else {
+            AppUI.notify('Chưa nhận diện được giọng nói, bạn vui lòng thử lại.', 'warning');
+        }
     };
     recognition.onend = () => {
         isListening = false;
@@ -156,7 +188,11 @@ function toggleVoice() {
         btn.classList.remove('btn-danger-soft');
         btn.classList.add('btn-secondary');
     };
-    recognition.start();
+    try {
+        recognition.start();
+    } catch (e) {
+        AppUI.notify('Không thể khởi động nhận diện giọng nói lúc này.', 'warning');
+    }
 }
 </script>
 {% endblock %}
