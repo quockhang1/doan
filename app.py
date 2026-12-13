@@ -963,18 +963,18 @@ def _auto_grip_box_worker():
         cy_px = target["center"][1] if "center" in target else int(fh * 0.60)
         cy_norm = max(0.0, min(1.0, cy_px / max(1.0, float(fh))))
 
-        # Compute arm reach (elbow CH0) & height (shoulder CH1) directly from box size & vertical position
-        reach_deg = int(round(max(45, min(90, 88 - (area_ratio * 120.0)))))
-        height_deg = int(round(max(15, min(65, 52 - (cy_norm * 32.0)))))
-        lift_deg = min(85, height_deg + 30)
+        # Compute arm reach (elbow CH0) & lower height (shoulder CH1) directly from box size & vertical position
+        reach_deg = int(round(max(50, min(95, 92 - (area_ratio * 120.0)))))
+        height_deg = int(round(max(5, min(38, 28 - (cy_norm * 20.0)))))
+        lift_deg = min(85, height_deg + 35)
 
-        # Arm-only sequence: open gripper -> adjust height & reach -> clamp with continuous hold -> lift
-        _set_auto_grip_state(stage="OPENING", message="Đang mở mỏ kẹp và căn cánh tay tới hộp...")
+        # Arm-only sequence: open gripper -> lower & reach to box -> clamp firmly + hold -> lift -> re-lock hold
+        _set_auto_grip_state(stage="OPENING", message="Đang mở mỏ kẹp và hạ cánh tay xuống hộp...")
         arm_driver.set_servo_angle("gripper", 0, seconds=0.35)
         if auto_grip_abort:
             _set_auto_grip_state(running=False, stage="ABORTED", message="Đã dừng tự động gắp hộp.", success=False)
             return
-        arm_driver.set_servo_angle("shoulder", height_deg, seconds=0.55)
+        arm_driver.set_servo_angle("shoulder", height_deg, seconds=0.60)
         if auto_grip_abort:
             _set_auto_grip_state(running=False, stage="ABORTED", message="Đã dừng tự động gắp hộp.", success=False)
             return
@@ -984,18 +984,20 @@ def _auto_grip_box_worker():
             return
 
         _set_auto_grip_state(stage="GRIPPING", message="Đang kẹp chặt hộp hàng...")
-        arm_driver.set_servo_angle("gripper", 85, seconds=0.50)
+        arm_driver.set_servo_angle("gripper", 120, seconds=0.55)
         arm_driver.engage_gripper_hold()
-        time.sleep(0.25)
+        time.sleep(0.30)
         if auto_grip_abort:
             _set_auto_grip_state(running=False, stage="ABORTED", message="Đã dừng tự động gắp hộp.", success=False)
             return
 
-        _set_auto_grip_state(stage="LIFTING", message="Đang nhấc hộp hàng lên an toàn...")
-        arm_driver.set_servo_angle("shoulder", lift_deg, seconds=0.60)
+        _set_auto_grip_state(stage="LIFTING", message="Đang nhấc hộp hàng lên và giữ chặt kẹp...")
+        arm_driver.set_servo_angle("shoulder", lift_deg, seconds=0.80)
+        # Re-lock continuous clamp force on CH2 right after lifting so gripper never releases
+        arm_driver.engage_gripper_hold()
         time.sleep(0.20)
 
-        _set_auto_grip_state(running=False, stage="DONE", message="Cánh tay đã kẹp chắc và nhấc hộp hàng thành công!", success=True)
+        _set_auto_grip_state(running=False, stage="DONE", message="Cánh tay đã kẹp chặt và giữ hộp hàng thành công!", success=True)
     except Exception as e:
         _set_auto_grip_state(running=False, stage="ERROR", message=f"Không thể hoàn thành thao tác gắp: {e}", success=False)
     finally:
