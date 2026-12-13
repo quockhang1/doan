@@ -66,6 +66,7 @@ class RobotCamera:
         self.ai_stream_viewers = 0
         self.stream_viewers = 0
         self._ai_pause_until = 0.0
+        self._last_acquire_time = 0.0
         self._hw_lock = threading.Lock()
         self._idle_timer = None
         self.is_running = False
@@ -148,21 +149,26 @@ class RobotCamera:
         """Temporarily pauses heavy YOLO CPU inference while user is actively driving/jogging."""
         self._ai_pause_until = max(self._ai_pause_until, time.time() + float(seconds))
 
-    def acquire_viewer(self):
+    def acquire_viewer(self, is_ai=False):
         """Increment active viewer count and start camera hardware on demand."""
         with self._hw_lock:
             if self._idle_timer is not None:
                 self._idle_timer.cancel()
                 self._idle_timer = None
             self.stream_viewers += 1
+            if is_ai:
+                self.ai_stream_viewers += 1
+            self._last_acquire_time = time.time()
             if not self.is_running:
                 self._init_hardware()
                 self.start()
 
-    def release_viewer(self):
+    def release_viewer(self, is_ai=False):
         """Decrement active viewer count and release camera shortly after last viewer leaves."""
         with self._hw_lock:
             self.stream_viewers = max(0, self.stream_viewers - 1)
+            if is_ai:
+                self.ai_stream_viewers = max(0, self.ai_stream_viewers - 1)
             if self.stream_viewers == 0:
                 if self._idle_timer is not None:
                     self._idle_timer.cancel()
@@ -177,8 +183,11 @@ class RobotCamera:
                 self.stop()
 
     def force_stop(self):
-        """Immediately stop camera and release hardware (e.g., when user switches tab/page)."""
+        """Immediately stop camera and release hardware (ignores stale beacons right after a new viewer connects)."""
         with self._hw_lock:
+            # Guard against late sendBeacon from an old page racing with a freshly opened /robot stream
+            if (time.time() - self._last_acquire_time) < 0.65:
+                return
             if self._idle_timer is not None:
                 self._idle_timer.cancel()
                 self._idle_timer = None
@@ -458,8 +467,7 @@ class RobotCamera:
 
     def generate_ai_mjpeg_stream(self):
         """Live MJPEG stream with real-time YOLOv8 bounding boxes."""
-        self.acquire_viewer()
-        self.ai_stream_viewers += 1
+        self.acquire_viewer(is_ai=True)
         try:
             while self.is_running:
                 frame_bytes = self.get_ai_frame_bytes()
@@ -470,8 +478,7 @@ class RobotCamera:
         except (GeneratorExit, ConnectionResetError, BrokenPipeError):
             pass
         finally:
-            self.ai_stream_viewers = max(0, self.ai_stream_viewers - 1)
-            self.release_viewer()
+            self.release_viewer(is_ai=True)
 
     def get_status(self):
         """Returns camera status, backend, latest QR, and latest YOLO detections."""

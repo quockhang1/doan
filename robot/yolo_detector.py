@@ -41,22 +41,20 @@ DEFAULT_ONNX_PATH = os.path.join(MODELS_DIR, "yolov8n.onnx")
 DEFAULT_PT_PATH = os.path.join(MODELS_DIR, "yolov8n.pt")
 ROOT_PT_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "yolov8n.pt")
 
-# Open Images V7 graspable box / package classes (priority targets for robotic arm)
-# Includes brown cardboard boxes (62) AND sleek printed rectangular product boxes (339, 54, 516, 355)
-OIV7_BOX_CLASSES = {
-    62: ("box", "Hộp hàng", "Hop hang"),
-    130: ("container", "Hộp đựng", "Hop dung"),
-    339: ("product box", "Hộp hàng", "Hop hang"),
-    54: ("flat box", "Hộp hàng", "Hop hang"),
-    516: ("retail box", "Hộp hàng", "Hop hang"),
-    355: ("package", "Hộp hàng", "Hop hang"),
-    377: ("small box", "Hộp nhỏ", "Hop nho"),
-    503: ("large box", "Hộp lớn", "Hop lon"),
-    66: ("case box", "Hộp xách", "Hop xach"),
-    318: ("package bag", "Kiện hàng", "Kien hang"),
-    535: ("tin can", "Hộp trụ", "Hop tru"),
-    57: ("bottle", "Chai hàng", "Chai hang"),
-}
+# Open Images V7 high-priority box / package classes
+OIV7_PRIMARY_BOX_IDS = {62, 130, 339, 54, 516, 355, 377, 503, 66, 318, 535, 57}
+
+# Background / non-graspable classes to ignore when detecting warehouse boxes
+OIV7_IGNORE_KEYWORDS = (
+    "person", "man", "woman", "boy", "girl", "human", "clothing", "shirt", "trousers", "jeans",
+    "jacket", "coat", "dress", "shoe", "footwear", "hat", "glasses", "hair", "hand", "arm", "leg", "face",
+    "chair", "table", "desk", "couch", "sofa", "bed", "furniture", "shelf", "bookcase", "cabinet",
+    "cupboard", "wardrobe", "window", "door", "wall", "floor", "ceiling", "stairs", "building", "house",
+    "room", "curtain", "blinds", "tree", "plant", "flower", "car", "vehicle", "bicycle", "motorcycle",
+    "television", "monitor", "laptop", "keyboard", "refrigerator", "washing machine", "sink", "toilet",
+    "bathtub", "fireplace", "poster", "picture frame", "whiteboard", "mirror", "lamp", "light", "fan",
+    "dog", "cat", "bird", "animal", "wheel", "tire"
+)
 
 # Standard 80 COCO classes in exact YOLOv8 index order
 COCO_CLASSES = [
@@ -145,7 +143,7 @@ BOX_PALETTE = [
 class YoloV8Detector:
     """Thread-safe YOLOv8n object detector with OpenCV ONNX + Ultralytics support."""
 
-    def __init__(self, conf_threshold=0.18, iou_threshold=0.45, input_size=320, box_only=True):
+    def __init__(self, conf_threshold=0.14, iou_threshold=0.45, input_size=320, box_only=True):
         self.conf_threshold = float(conf_threshold)
         self.iou_threshold = float(iou_threshold)
         self.input_size = int(input_size)
@@ -155,6 +153,7 @@ class YoloV8Detector:
         self.backend = "UNINITIALIZED"
         self.model_mode = "COCO"  # "OIV7_BOX" or "COCO"
         self.oiv7_names = {}
+        self.oiv7_valid_ids = None
         self.model_path = None
         self.init_error = None
         self.cv_net = None
@@ -185,6 +184,13 @@ class YoloV8Detector:
                         with open(DEFAULT_OIV7_CLASSES_PATH, "r", encoding="utf-8") as f:
                             raw_names = json.load(f)
                             self.oiv7_names = {int(k): str(v) for k, v in raw_names.items()}
+                    # Build graspable class index list: all OIV7 classes except people/furniture/background
+                    valid = []
+                    for cid, cname in self.oiv7_names.items():
+                        low = cname.lower()
+                        if cid in OIV7_PRIMARY_BOX_IDS or not any(kw in low for kw in OIV7_IGNORE_KEYWORDS):
+                            valid.append(cid)
+                    self.oiv7_valid_ids = np.array(sorted(valid), dtype=np.int32) if valid else None
                     net = cv2.dnn.readNetFromONNX(DEFAULT_OIV7_ONNX_PATH)
                     net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
                     net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
@@ -269,13 +275,12 @@ class YoloV8Detector:
         boxes_xywh = preds[:, :4]
         class_scores = preds[:, 4:]
 
-        if self.model_mode == "OIV7_BOX" and self.box_only:
-            # Fast targeted extraction: only score graspable box/package classes
-            target_ids = list(OIV7_BOX_CLASSES.keys())
-            sub_scores = class_scores[:, target_ids]
+        if self.model_mode == "OIV7_BOX" and self.box_only and self.oiv7_valid_ids is not None:
+            # Score all graspable foreground classes (excluding people, furniture, walls, etc.)
+            sub_scores = class_scores[:, self.oiv7_valid_ids]
             local_best = np.argmax(sub_scores, axis=1)
             confidences = sub_scores[np.arange(len(preds)), local_best]
-            class_ids = np.array([target_ids[idx] for idx in local_best], dtype=np.int32)
+            class_ids = self.oiv7_valid_ids[local_best]
         else:
             class_ids = np.argmax(class_scores, axis=1)
             confidences = class_scores[np.arange(len(preds)), class_ids]
@@ -317,13 +322,15 @@ class YoloV8Detector:
         if len(idxs) > 0:
             for i in np.array(idxs).flatten():
                 bx, by, bw, bh = nms_boxes[i]
+                area_ratio = round((bw * bh) / max(1.0, float(w0 * h0)), 4)
+                # Filter out tiny noise (<1%) or full-frame background (>78%)
+                if area_ratio < 0.01 or area_ratio > 0.78:
+                    continue
+
                 cid = nms_cids[i]
                 if self.model_mode == "OIV7_BOX":
-                    if cid in OIV7_BOX_CLASSES:
-                        en_label, vi_label, ascii_label = OIV7_BOX_CLASSES[cid]
-                    else:
-                        en_label = self.oiv7_names.get(cid, f"class_{cid}")
-                        vi_label, ascii_label = en_label, en_label
+                    en_label = self.oiv7_names.get(cid, "Box")
+                    vi_label, ascii_label = ("Hộp hàng", "Hop hang")
                 else:
                     en_label = COCO_CLASSES[cid] if 0 <= cid < len(COCO_CLASSES) else f"class_{cid}"
                     vi_label, ascii_label = COCO_VI.get(en_label, (en_label.title(), en_label.title()))
@@ -331,7 +338,6 @@ class YoloV8Detector:
                 cx_px = int(bx + bw / 2)
                 cy_px = int(by + bh / 2)
                 dx_norm = round((cx_px - (w0 / 2.0)) / max(1.0, (w0 / 2.0)), 3)
-                area_ratio = round((bw * bh) / max(1.0, float(w0 * h0)), 4)
                 if abs(dx_norm) <= 0.14:
                     alignment = "CENTERED"
                     guidance_vi = "Thẳng tâm — sẵn sàng gắp"
@@ -347,7 +353,7 @@ class YoloV8Detector:
                     "label": en_label,
                     "label_vi": vi_label,
                     "label_ascii": ascii_label,
-                    "is_box": (cid == 62) if self.model_mode == "OIV7_BOX" else (en_label == "suitcase"),
+                    "is_box": (cid in OIV7_PRIMARY_BOX_IDS) if self.model_mode == "OIV7_BOX" else (en_label == "suitcase"),
                     "confidence": round(nms_scores[i], 3),
                     "bbox": [bx, by, bx + bw, by + bh],
                     "center": [cx_px, cy_px],
@@ -357,7 +363,7 @@ class YoloV8Detector:
                     "guidance_vi": guidance_vi,
                 })
 
-        # Prioritize actual 'Box' (class 62) and larger/confident targets for grasping
+        # Prioritize primary box classes, then highest confidence
         detections.sort(key=lambda d: (1 if d.get("is_box") else 0, d["confidence"]), reverse=True)
         return detections
 
@@ -476,4 +482,4 @@ class YoloV8Detector:
         }
 
 
-yolo_detector = YoloV8Detector(conf_threshold=0.18, iou_threshold=0.45, input_size=320, box_only=True)
+yolo_detector = YoloV8Detector(conf_threshold=0.14, iou_threshold=0.45, input_size=320, box_only=True)
