@@ -793,10 +793,12 @@ class RoboticArmDriver:
                 if resolved == "gripper" and prev_dir > 0 and self.angles["gripper"] > 2:
                     m.clamp_holding = True
                     extra = m.grip_hold_ticks
-                else:
-                    if resolved == "gripper":
-                        m.clamp_holding = False
+                elif resolved == "gripper" and prev_dir < 0:
+                    m.clamp_holding = False
                     extra = 0
+                else:
+                    # Preserve existing clamp_holding on duplicate dir=0 stop calls!
+                    extra = m.grip_hold_ticks if (resolved == "gripper" and m.clamp_holding and self.angles["gripper"] > 2) else 0
                 if m.is_active():
                     out_tick = m._compute_pwm_tick(m.position, extra_hold_ticks=extra)
                     m._send_pwm(out_tick)
