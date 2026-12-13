@@ -50,7 +50,7 @@ DEFAULT_MOTOR_PARAMS = {
         "port": 2, "label": "CH2 - Mỏ Kẹp",
         "min": 102, "max": 512, "adjust": 0, "reverse": False,
         "min_deg": 0, "max_deg": 180, "default_deg": 90,
-        "grip_hold_ticks": 5,
+        "grip_hold_ticks": 0,
         "continuous_360": False,
     },
 }
@@ -470,6 +470,8 @@ class RoboticArmDriver:
         self.auto_grasp_enabled = False
         self.sequence_running = False
         self.sequence_abort = False
+        self._last_cmd_time = time.time()
+        self.idle_relax_seconds = 8.0
 
         print("[ARM DRIVER] Ready (3-Servo CH0=VuonDai, CH1=ChieuCao, CH2=Kep | CH3 Base removed) — Default 0°.")
 
@@ -668,12 +670,13 @@ class RoboticArmDriver:
         """
         resolved = self._resolve_servo_name(servo_name)
         m = self.motors[resolved]
+        self._last_cmd_time = time.time()
         with self.lock:
             self._isolate_joint_unlocked(resolved)
             self.active_jogs[resolved]["direction"] = 0
 
-        is_closing_grip = (resolved == "gripper" and float(angle) > 2.0)
-        final_deg = m.set_position(float(angle), seconds=float(seconds), log=True, apply_hold_bias=is_closing_grip)
+        # Never apply extra stall preload ticks; hold exact angle safely without overheating
+        final_deg = m.set_position(float(angle), seconds=float(seconds), log=True, apply_hold_bias=False)
         with self.lock:
             self._float_angles[resolved] = float(final_deg)
             self.angles[resolved] = int(final_deg)
@@ -725,6 +728,7 @@ class RoboticArmDriver:
         direction = 1 if int(direction) > 0 else (-1 if int(direction) < 0 else 0)
         speed = max(10.0, min(120.0, float(speed_deg_per_sec)))
         now = time.time()
+        self._last_cmd_time = now
 
         # Continuous 360-degree servo mode on CH2 (if user's gripper servo is SG90-360 / MG90S-360)
         if resolved == "gripper" and m.continuous_360:
@@ -869,8 +873,14 @@ class RoboticArmDriver:
             if engage_gripper_after_watchdog:
                 self.gripper.engage_gentle_clamp_hold()
 
-            # Continuous Lock Keepalive & PCA9685 Brownout Auto-Heal (every 0.30s)
-            if (now - last_keepalive) >= 0.30:
+            # Thermal safety: automatically relax idle servos after 8s of inactivity so servos never overheat
+            with self.lock:
+                any_moving = any(j["direction"] != 0 for j in self.active_jogs.values())
+                any_active = any(self.motors[n].is_active() for n in self.JOINT_ORDER)
+            if any_active and not any_moving and not self.sequence_running and (now - self._last_cmd_time) >= self.idle_relax_seconds:
+                self.set_active(False, None, keep_gripper_clamp=False)
+                print("[ARM THERMAL-SAFE] Tự động thả lỏng PWM sau 8s nghỉ để bảo vệ servo.")
+            elif (now - last_keepalive) >= 0.30:
                 last_keepalive = now
                 self._refresh_locked_servos()
 
@@ -931,6 +941,8 @@ class RoboticArmDriver:
                 self.set_servo_angle(name, self.motors[name].default_deg, seconds=per_joint)
             else:
                 self.set_servo_angle(name, self.motors[name].default_deg, seconds=0)
+        time.sleep(0.15)
+        self.set_active(False, None, keep_gripper_clamp=False)
         return self._angles_with_compat()
 
     def release_all(self, keep_gripper_clamp=False):

@@ -983,21 +983,18 @@ def _auto_grip_box_worker():
             _set_auto_grip_state(running=False, stage="ABORTED", message="Đã dừng tự động gắp hộp.", success=False)
             return
 
-        _set_auto_grip_state(stage="GRIPPING", message="Đang kẹp chặt đầu gắp vào hộp hàng...")
-        arm_driver.set_servo_angle("gripper", 115, seconds=0.55)
-        arm_driver.engage_gripper_hold()
-        time.sleep(0.30)
+        _set_auto_grip_state(stage="GRIPPING", message="Đang kẹp nhẹ hộp hàng...")
+        arm_driver.set_servo_angle("gripper", 75, seconds=0.55)
+        time.sleep(0.25)
         if auto_grip_abort:
             _set_auto_grip_state(running=False, stage="ABORTED", message="Đã dừng tự động gắp hộp.", success=False)
             return
 
-        _set_auto_grip_state(stage="LIFTING", message="Đang nhấc hộp hàng lên và giữ chặt đầu gắp...")
+        _set_auto_grip_state(stage="LIFTING", message="Đang nhấc hộp hàng lên an toàn...")
         arm_driver.set_servo_angle("shoulder", lift_deg, seconds=0.80)
-        # Re-lock continuous clamp force on CH2 right after lifting so top gripper stays tightly closed
-        arm_driver.engage_gripper_hold()
         time.sleep(0.20)
 
-        _set_auto_grip_state(running=False, stage="DONE", message="Cánh tay đã kẹp chặt và giữ hộp hàng thành công!", success=True)
+        _set_auto_grip_state(running=False, stage="DONE", message="Đã gắp và nhấc hộp hàng thành công! (Servo sẽ tự thả nghỉ sau 8 giây để chống nóng.)", success=True)
     except Exception as e:
         _set_auto_grip_state(running=False, stage="ERROR", message=f"Không thể hoàn thành thao tác gắp: {e}", success=False)
     finally:

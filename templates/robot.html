@@ -85,7 +85,10 @@
         <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border);">
             <button type="button" class="btn btn-primary" id="btn-auto-grip" onclick="autoGripDetectedBox()">Tự động gắp hộp</button>
             <div id="auto-grip-inline-status" style="display:none; font-size:13px; color:var(--text-secondary); text-align:center; padding:4px 0;"></div>
-            <button type="button" class="btn btn-secondary" onclick="resetArmHome()">Về vị trí nghỉ</button>
+            <div class="grid-2" style="gap: 8px;">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="resetArmHome()">Về vị trí nghỉ</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="relaxArmServos()">Thả lỏng servo</button>
+            </div>
         </div>
     </div>
 </div>
@@ -357,9 +360,22 @@ async function resetArmHome() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ seconds: 0.8 })
         });
-        AppUI.notify('Đã thu gọn cánh tay về vị trí nghỉ an toàn.', 'success');
+        AppUI.notify('Đã thu gọn cánh tay và ngắt lực giữ servo.', 'success');
     } catch (e) {
         AppUI.notify('Không thể thu cánh tay lúc này.', 'error');
+    }
+}
+
+async function relaxArmServos() {
+    try {
+        await AppUI.request('/api/arm/active', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ active: false, keep_gripper_clamp: false })
+        });
+        AppUI.notify('Đã thả lỏng toàn bộ servo để chống nóng.', 'info');
+    } catch (e) {
+        AppUI.notify('Không thể thả lỏng servo lúc này.', 'error');
     }
 }
 
