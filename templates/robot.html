@@ -25,13 +25,13 @@
 
             <div class="dpad-grid">
                 <div></div>
-                <button class="dpad-btn" data-cmd="forward" onpointerdown="driveStart('forward', this)" onpointerup="driveStop(this)" onpointerleave="driveStop(this)" onpointercancel="driveStop(this)">▲<span>Tiến</span></button>
+                <button class="dpad-btn" data-cmd="forward" oncontextmenu="return false" onpointerdown="driveStart('forward', this, event)" onpointerup="driveStop(this)" onpointerleave="driveStop(this)" onpointercancel="driveStop(this)">▲<span>Tiến</span></button>
                 <div></div>
-                <button class="dpad-btn" data-cmd="left" onpointerdown="driveStart('left', this)" onpointerup="driveStop(this)" onpointerleave="driveStop(this)" onpointercancel="driveStop(this)">◀<span>Trái</span></button>
+                <button class="dpad-btn" data-cmd="left" oncontextmenu="return false" onpointerdown="driveStart('left', this, event)" onpointerup="driveStop(this)" onpointerleave="driveStop(this)" onpointercancel="driveStop(this)">◀<span>Trái</span></button>
                 <button class="dpad-btn dpad-stop" onclick="driveStop()">■<span>Dừng</span></button>
-                <button class="dpad-btn" data-cmd="right" onpointerdown="driveStart('right', this)" onpointerup="driveStop(this)" onpointerleave="driveStop(this)" onpointercancel="driveStop(this)">▶<span>Phải</span></button>
+                <button class="dpad-btn" data-cmd="right" oncontextmenu="return false" onpointerdown="driveStart('right', this, event)" onpointerup="driveStop(this)" onpointerleave="driveStop(this)" onpointercancel="driveStop(this)">▶<span>Phải</span></button>
                 <div></div>
-                <button class="dpad-btn" data-cmd="backward" onpointerdown="driveStart('backward', this)" onpointerup="driveStop(this)" onpointerleave="driveStop(this)" onpointercancel="driveStop(this)">▼<span>Lùi</span></button>
+                <button class="dpad-btn" data-cmd="backward" oncontextmenu="return false" onpointerdown="driveStart('backward', this, event)" onpointerup="driveStop(this)" onpointerleave="driveStop(this)" onpointercancel="driveStop(this)">▼<span>Lùi</span></button>
                 <div></div>
             </div>
 
@@ -57,8 +57,8 @@
                 <strong>Tầm vươn</strong>
             </div>
             <div class="arm-row-btns">
-                <button class="btn btn-secondary btn-sm" onpointerdown="armJog('elbow', 1)" onpointerup="armStop('elbow')" onpointerleave="armStop('elbow')">Vươn ra</button>
-                <button class="btn btn-secondary btn-sm" onpointerdown="armJog('elbow', -1)" onpointerup="armStop('elbow')" onpointerleave="armStop('elbow')">Thu về</button>
+                <button class="btn btn-secondary btn-sm arm-hold-btn" oncontextmenu="return false" onpointerdown="armJogStart('elbow', 1, this, event)" onpointerup="armJogStop('elbow', this)" onpointerleave="armJogStop('elbow', this)" onpointercancel="armJogStop('elbow', this)">Vươn ra</button>
+                <button class="btn btn-secondary btn-sm arm-hold-btn" oncontextmenu="return false" onpointerdown="armJogStart('elbow', -1, this, event)" onpointerup="armJogStop('elbow', this)" onpointerleave="armJogStop('elbow', this)" onpointercancel="armJogStop('elbow', this)">Thu về</button>
             </div>
         </div>
 
@@ -67,8 +67,8 @@
                 <strong>Độ cao</strong>
             </div>
             <div class="arm-row-btns">
-                <button class="btn btn-secondary btn-sm" onpointerdown="armJog('shoulder', -1)" onpointerup="armStop('shoulder')" onpointerleave="armStop('shoulder')">Nâng lên</button>
-                <button class="btn btn-secondary btn-sm" onpointerdown="armJog('shoulder', 1)" onpointerup="armStop('shoulder')" onpointerleave="armStop('shoulder')">Hạ xuống</button>
+                <button class="btn btn-secondary btn-sm arm-hold-btn" oncontextmenu="return false" onpointerdown="armJogStart('shoulder', 1, this, event)" onpointerup="armJogStop('shoulder', this)" onpointerleave="armJogStop('shoulder', this)" onpointercancel="armJogStop('shoulder', this)">Nâng lên</button>
+                <button class="btn btn-secondary btn-sm arm-hold-btn" oncontextmenu="return false" onpointerdown="armJogStart('shoulder', -1, this, event)" onpointerup="armJogStop('shoulder', this)" onpointerleave="armJogStop('shoulder', this)" onpointercancel="armJogStop('shoulder', this)">Hạ xuống</button>
             </div>
         </div>
 
@@ -77,13 +77,13 @@
                 <strong>Mỏ kẹp</strong>
             </div>
             <div class="arm-row-btns">
-                <button class="btn btn-soft btn-sm" onclick="gripAction(true)">Kẹp</button>
-                <button class="btn btn-secondary btn-sm" onclick="gripAction(false)">Nhả</button>
+                <button class="btn btn-soft btn-sm arm-hold-btn" oncontextmenu="return false" onpointerdown="armJogStart('gripper', 1, this, event)" onpointerup="armJogStop('gripper', this)" onpointerleave="armJogStop('gripper', this)" onpointercancel="armJogStop('gripper', this)">Giữ để kẹp</button>
+                <button class="btn btn-secondary btn-sm arm-hold-btn" oncontextmenu="return false" onpointerdown="armJogStart('gripper', -1, this, event)" onpointerup="armJogStop('gripper', this)" onpointerleave="armJogStop('gripper', this)" onpointercancel="armJogStop('gripper', this)">Giữ để nhả</button>
             </div>
         </div>
 
         <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border);">
-            <button class="btn btn-primary" onclick="autoPickup()">Tự động gắp hàng</button>
+            <button class="btn btn-primary" id="btn-auto-grip" onclick="autoGripDetectedBox()">Tự động căn &amp; gắp hộp</button>
             <button class="btn btn-secondary" onclick="resetArmHome()">Về vị trí nghỉ</button>
         </div>
     </div>
@@ -95,7 +95,11 @@
 let driveSpeed = 55;
 let smartVisionOn = true;
 let activeDriveCmd = null;
+let driveHeartbeat = null;
+let activeArmServo = null;
+let armHeartbeat = null;
 let visionPollTimer = null;
+let autoGripPollTimer = null;
 
 function setDriveSpeed(speed, btn) {
     driveSpeed = speed;
@@ -162,8 +166,10 @@ function stopVisionPolling() {
     }
 }
 
-async function driveStart(cmd, btn) {
+async function driveStart(cmd, btn, evt) {
+    if (evt) evt.preventDefault();
     if (activeDriveCmd === cmd) return;
+    driveStop();
     activeDriveCmd = cmd;
     if (btn) btn.classList.add('pressed');
     const badge = document.getElementById('drive-state-badge');
@@ -174,68 +180,107 @@ async function driveStart(cmd, btn) {
         right: 'Xe đang rẽ phải'
     };
     if (badge) badge.textContent = labels[cmd] || 'Xe đang chạy';
-    try {
-        await fetch(`/control?cmd=${cmd}&speed=${driveSpeed}`);
-    } catch (e) {}
+    const send = () => fetch(`/control?cmd=${cmd}&speed=${driveSpeed}`).catch(() => {});
+    send();
+    driveHeartbeat = setInterval(send, 180);
 }
 
 async function driveStop(btn) {
     if (btn) btn.classList.remove('pressed');
+    if (driveHeartbeat) {
+        clearInterval(driveHeartbeat);
+        driveHeartbeat = null;
+    }
     if (activeDriveCmd === null && btn) return;
     activeDriveCmd = null;
+    document.querySelectorAll('.dpad-btn.pressed').forEach(b => b.classList.remove('pressed'));
     const badge = document.getElementById('drive-state-badge');
-    if (badge) badge.textContent = 'Xe đang dừng';
+    if (badge) badge.textContent = 'Đang dừng';
     try {
         await fetch('/control?cmd=stop&speed=0');
     } catch (e) {}
 }
 
-async function armJog(servo, dir) {
-    try {
-        await fetch('/api/arm/jog', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ servo, dir, speed: 45 })
-        });
-    } catch (e) {}
+function armJogStart(servo, dir, btn, evt) {
+    if (evt) evt.preventDefault();
+    armJogStop(activeArmServo);
+    activeArmServo = servo;
+    if (btn) btn.classList.add('pressed');
+    const send = () => fetch('/api/arm/jog', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ servo, dir, speed: 50 })
+    }).catch(() => {});
+    send();
+    // Keepalive every 140ms (backend watchdog timeout is 350ms)
+    armHeartbeat = setInterval(send, 140);
 }
 
-async function armStop(servo) {
-    try {
-        await fetch('/api/arm/stop', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ servo })
-        });
-    } catch (e) {}
-}
-
-async function gripAction(shouldClamp) {
-    try {
-        await AppUI.request('/api/arm/servo', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ servo_name: 'gripper', angle: shouldClamp ? 85 : 0, seconds: 0.45 })
-        });
-        if (shouldClamp) {
-            await fetch('/api/arm/gripper_hold', { method: 'POST' });
-            AppUI.notify('Mỏ kẹp đã kẹp giữ hàng chắc chắn.', 'success');
-        } else {
-            AppUI.notify('Mỏ kẹp đã mở ra để nhả hàng.', 'info');
-        }
-    } catch (e) {
-        AppUI.notify('Không thể điều khiển mỏ kẹp lúc này.', 'error');
+function armJogStop(servo, btn) {
+    if (btn) btn.classList.remove('pressed');
+    if (armHeartbeat) {
+        clearInterval(armHeartbeat);
+        armHeartbeat = null;
     }
+    const target = servo || activeArmServo;
+    if (!target) return;
+    activeArmServo = null;
+    document.querySelectorAll('.arm-hold-btn.pressed').forEach(b => b.classList.remove('pressed'));
+    fetch('/api/arm/jog', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ servo: target, dir: 0, speed: 0 })
+    }).catch(() => {});
 }
 
-async function autoPickup() {
+async function autoGripDetectedBox() {
+    const btn = document.getElementById('btn-auto-grip');
+    const bar = document.getElementById('vision-status-bar');
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Đang căn chỉnh & gắp...';
+    }
     try {
-        await AppUI.request('/api/arm/pickup_sequence', { method: 'POST' });
-        AppUI.notify('Cánh tay robot đang tự động thực hiện thao tác gắp hàng.', 'success');
+        await AppUI.request('/api/arm/auto_grip_box', { method: 'POST' });
+        if (autoGripPollTimer) clearInterval(autoGripPollTimer);
+        autoGripPollTimer = setInterval(async () => {
+            try {
+                const st = await AppUI.request('/api/arm/auto_grip_status');
+                if (bar && st.message) {
+                    bar.style.display = 'flex';
+                    bar.className = st.success ? 'vision-status-bar found' : 'vision-status-bar';
+                    bar.textContent = st.message;
+                }
+                if (!st.running) {
+                    clearInterval(autoGripPollTimer);
+                    autoGripPollTimer = null;
+                    if (btn) {
+                        btn.disabled = false;
+                        btn.textContent = 'Tự động căn & gắp hộp';
+                    }
+                    if (st.message) {
+                        AppUI.notify(st.message, st.success ? 'success' : 'warning');
+                    }
+                }
+            } catch (e) {}
+        }, 450);
     } catch (e) {
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = 'Tự động căn & gắp hộp';
+        }
         AppUI.notify(e.message, 'error');
     }
 }
+
+window.addEventListener('pointerup', () => {
+    if (activeArmServo) armJogStop(activeArmServo);
+    if (activeDriveCmd) driveStop();
+});
+window.addEventListener('blur', () => {
+    if (activeArmServo) armJogStop(activeArmServo);
+    if (activeDriveCmd) driveStop();
+});
 
 async function resetArmHome() {
     try {
