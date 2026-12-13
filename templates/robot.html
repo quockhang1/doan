@@ -361,7 +361,7 @@ async function resetArmHome() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ seconds: 0.8 })
         });
-        AppUI.notify('Đã thu gọn cánh tay và ngắt lực giữ servo.', 'success');
+        AppUI.notify('Đã đưa cánh tay về đúng vị trí nghỉ.', 'success');
     } catch (e) {
         AppUI.notify('Không thể thu cánh tay lúc này.', 'error');
     }

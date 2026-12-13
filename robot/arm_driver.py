@@ -944,8 +944,6 @@ class RoboticArmDriver:
                 self.set_servo_angle(name, self.motors[name].default_deg, seconds=per_joint)
             else:
                 self.set_servo_angle(name, self.motors[name].default_deg, seconds=0)
-        time.sleep(0.15)
-        self.set_active(False, None, keep_gripper_clamp=False)
         return self._angles_with_compat()
 
     def release_all(self, keep_gripper_clamp=False):
