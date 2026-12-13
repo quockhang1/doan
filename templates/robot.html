@@ -85,6 +85,7 @@
         <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border);">
             <button type="button" class="btn btn-primary" id="btn-auto-grip" onclick="autoGripDetectedBox()">Tự động gắp hộp</button>
             <div id="auto-grip-inline-status" style="display:none; font-size:13px; color:var(--text-secondary); text-align:center; padding:4px 0;"></div>
+            <button type="button" class="btn btn-danger-soft" onclick="stopAllServos()">Dừng tất cả servo</button>
             <div class="grid-2" style="gap: 8px;">
                 <button type="button" class="btn btn-secondary btn-sm" onclick="resetArmHome()">Về vị trí nghỉ</button>
                 <button type="button" class="btn btn-secondary btn-sm" onclick="relaxArmServos()">Thả lỏng servo</button>
@@ -363,6 +364,39 @@ async function resetArmHome() {
         AppUI.notify('Đã thu gọn cánh tay và ngắt lực giữ servo.', 'success');
     } catch (e) {
         AppUI.notify('Không thể thu cánh tay lúc này.', 'error');
+    }
+}
+
+async function stopAllServos() {
+    if (armHeartbeat) {
+        clearInterval(armHeartbeat);
+        armHeartbeat = null;
+    }
+    if (armAbortCtrl) {
+        armAbortCtrl.abort();
+        armAbortCtrl = null;
+    }
+    activeArmServo = null;
+    document.querySelectorAll('.arm-hold-btn.pressed').forEach(b => b.classList.remove('pressed'));
+    if (autoGripPollTimer) {
+        clearInterval(autoGripPollTimer);
+        autoGripPollTimer = null;
+    }
+    setAutoGripButtonUI(false);
+    setAutoGripStatusText('', false);
+    try {
+        await Promise.all([
+            fetch('/api/arm/auto_grip_stop', { method: 'POST' }),
+            fetch('/api/arm/stop', { method: 'POST' }),
+            fetch('/api/arm/active', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ active: false, keep_gripper_clamp: false })
+            })
+        ]);
+        AppUI.notify('Đã dừng và ngắt lực toàn bộ servo.', 'warning');
+    } catch (e) {
+        AppUI.notify('Không thể gửi lệnh dừng servo lúc này.', 'error');
     }
 }
 
