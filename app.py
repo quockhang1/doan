@@ -968,9 +968,9 @@ def _auto_grip_box_worker():
         height_deg = int(round(max(5, min(38, 28 - (cy_norm * 20.0)))))
         lift_deg = min(85, height_deg + 35)
 
-        # Arm-only sequence: open gripper -> lower & reach to box -> clamp firmly + hold -> lift -> re-lock hold
-        _set_auto_grip_state(stage="OPENING", message="Đang mở mỏ kẹp và hạ cánh tay xuống hộp...")
-        arm_driver.set_servo_angle("gripper", 0, seconds=0.35)
+        # Arm-only sequence: open top gripper -> lower & reach to box -> clamp top gripper firmly + hold -> lift -> re-lock hold
+        _set_auto_grip_state(stage="OPENING", message="Đang mở đầu kẹp và hạ cánh tay xuống hộp...")
+        arm_driver.set_servo_angle("gripper", 10, seconds=0.35)
         if auto_grip_abort:
             _set_auto_grip_state(running=False, stage="ABORTED", message="Đã dừng tự động gắp hộp.", success=False)
             return
@@ -983,17 +983,17 @@ def _auto_grip_box_worker():
             _set_auto_grip_state(running=False, stage="ABORTED", message="Đã dừng tự động gắp hộp.", success=False)
             return
 
-        _set_auto_grip_state(stage="GRIPPING", message="Đang kẹp chặt hộp hàng...")
-        arm_driver.set_servo_angle("gripper", 120, seconds=0.55)
+        _set_auto_grip_state(stage="GRIPPING", message="Đang kẹp chặt đầu gắp vào hộp hàng...")
+        arm_driver.set_servo_angle("gripper", 115, seconds=0.55)
         arm_driver.engage_gripper_hold()
         time.sleep(0.30)
         if auto_grip_abort:
             _set_auto_grip_state(running=False, stage="ABORTED", message="Đã dừng tự động gắp hộp.", success=False)
             return
 
-        _set_auto_grip_state(stage="LIFTING", message="Đang nhấc hộp hàng lên và giữ chặt kẹp...")
+        _set_auto_grip_state(stage="LIFTING", message="Đang nhấc hộp hàng lên và giữ chặt đầu gắp...")
         arm_driver.set_servo_angle("shoulder", lift_deg, seconds=0.80)
-        # Re-lock continuous clamp force on CH2 right after lifting so gripper never releases
+        # Re-lock continuous clamp force on CH2 right after lifting so top gripper stays tightly closed
         arm_driver.engage_gripper_hold()
         time.sleep(0.20)
 

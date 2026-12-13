@@ -32,7 +32,7 @@
     "min_deg": 0,
     "max_deg": 180,
     "default_deg": 90,
-    "grip_hold_ticks": 5,
+    "grip_hold_ticks": 8,
     "continuous_360": false
   }
 }
