@@ -492,12 +492,26 @@ def api_kinematics_test_move():
 def api_kinematics_execute_route():
     data = request.json or {}
     actions = data.get("actions", [])
+    cur_heading = float(mission_manager.robot_telemetry.get("heading_angle", 0.0))
     if not actions:
-        start = data.get("start", "WP_BASE")
-        goal = data.get("goal", "WP_KHO_A")
-        res = graph.a_star_search(start, goal, blocked_nodes=mission_manager.blocked_nodes_set)
+        stations = data.get("stations")
+        if stations and len(stations) >= 2:
+            res = graph.plan_multi_station_route(
+                stations,
+                blocked_nodes=mission_manager.blocked_nodes_set,
+                initial_heading_deg=cur_heading
+            )
+        else:
+            start = data.get("start") or data.get("start_wp") or mission_manager.robot_telemetry.get("current_node_id") or "WP_KHO_D"
+            goal = data.get("goal") or data.get("goal_wp") or "WP_KHO_A"
+            res = graph.a_star_search(
+                start,
+                goal,
+                blocked_nodes=mission_manager.blocked_nodes_set,
+                initial_heading_deg=cur_heading
+            )
         if not res["success"]:
-            return jsonify({"status": "error", "message": res["error"]}), 400
+            return jsonify({"status": "error", "message": res.get("error", "Không tìm thấy đường đi phù hợp")}), 400
         actions = res["physical_actions"]
 
     # Đồng bộ vị trí bắt đầu + lưu tuyến đường màu xanh lên telemetry + ghi lịch sử di chuyển

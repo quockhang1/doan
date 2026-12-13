@@ -135,7 +135,7 @@ const AppUI = {
             const payload = await res.json();
             const telemetry = payload.data && payload.data.telemetry ? payload.data.telemetry : {};
             const info = this.friendlyStatus(telemetry.status);
-            const loc = this.friendlyLocation(telemetry.current_node);
+            const loc = this.friendlyLocation(telemetry.current_node_id || telemetry.current_node);
 
             const dot = document.getElementById('global-status-dot');
             const text = document.getElementById('global-status-text');

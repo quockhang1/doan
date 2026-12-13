@@ -13,18 +13,18 @@ class WarehouseMapCanvas {
         this.activePath = [];
         this.physicalActions = [];
         this.blockedNodes = new Set();
-        this.robotPos = { x: 0.50, y: 0.75, angle: 0 };
+        this.robotPos = { x: 0.24, y: 0.26, angle: 0 };
         this.onStationClick = null;
 
-        this.yardWidthM = 3.0;
-        this.yardHeightM = 3.0;
+        this.yardWidthM = 1.2;
+        this.yardHeightM = 1.2;
         this.paddingPx = 38;
 
         this.stations = [
-            { id: 'WP_KHO_A', code: 'A', label: 'Kho A', x_m: 0.55, y_m: 2.20 },
-            { id: 'WP_KHO_B', code: 'B', label: 'Kho B', x_m: 1.70, y_m: 2.55 },
-            { id: 'WP_KHO_C', code: 'C', label: 'Kho C', x_m: 2.55, y_m: 1.05 },
-            { id: 'WP_KHO_D', code: 'D', label: 'Kho D', x_m: 0.50, y_m: 0.75 }
+            { id: 'WP_KHO_A', code: 'A', label: 'Kho A', x_m: 0.24, y_m: 0.92 },
+            { id: 'WP_KHO_B', code: 'B', label: 'Kho B', x_m: 0.88, y_m: 0.96 },
+            { id: 'WP_KHO_C', code: 'C', label: 'Kho C', x_m: 0.94, y_m: 0.28 },
+            { id: 'WP_KHO_D', code: 'D', label: 'Kho D', x_m: 0.24, y_m: 0.26 }
         ];
 
         this.initResize();
@@ -152,11 +152,11 @@ class WarehouseMapCanvas {
         ctx.fillStyle = '#f1f5f9';
         ctx.fill();
 
-        // Subtle concrete tile joints (0.5m tiles)
+        // Subtle concrete tile joints (0.2m tiles on 1.2m compact floor)
         ctx.clip();
         ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
         ctx.lineWidth = 1;
-        for (let m = 0.5; m < this.yardWidthM; m += 0.5) {
+        for (let m = 0.2; m < this.yardWidthM; m += 0.2) {
             const pv1 = this.toCanvasCoords(m, 0);
             const pv2 = this.toCanvasCoords(m, this.yardHeightM);
             ctx.beginPath();
@@ -252,13 +252,13 @@ class WarehouseMapCanvas {
         });
         ctx.setLineDash([]);
 
-        // 4. Clean distance pills outside each lane
+        // 4. Clean compact distance labels (in cm) outside each lane
         const centerX = this.canvas.width / 2;
         const centerY = this.canvas.height / 2;
         pairs.forEach(([s1, s2]) => {
             const p1 = this.toCanvasCoords(s1.x_m, s1.y_m);
             const p2 = this.toCanvasCoords(s2.x_m, s2.y_m);
-            const distM = Math.hypot(s2.x_m - s1.x_m, s2.y_m - s1.y_m).toFixed(1);
+            const distCm = Math.round(Math.hypot(s2.x_m - s1.x_m, s2.y_m - s1.y_m) * 100);
 
             const midX = (p1.x + p2.x) / 2;
             const midY = (p1.y + p2.y) / 2;
@@ -279,7 +279,7 @@ class WarehouseMapCanvas {
             ctx.fillStyle = '#64748b';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText(`${distM}m`, lx, ly);
+            ctx.fillText(`${distCm} cm`, lx, ly);
         });
 
         ctx.restore();

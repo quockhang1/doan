@@ -263,30 +263,26 @@ class WarehouseGraph:
 
 def build_default_warehouse_graph():
     """
-    Builds the asymmetric 4-point warehouse graph on a 3.0m x 3.0m yard
-    so every edge has a distinct physical length and A* shortest-path choices
-    are immediately obvious:
-      - Điểm A: (0.55m, 2.20m)
-      - Điểm B: (1.70m, 2.55m)
-      - Điểm C: (2.55m, 1.05m)
-      - Điểm D: (0.50m, 0.75m)
+    Builds a compact mini-warehouse 4-point graph on a 1.2m x 1.2m floor space
+    ideal for indoor/tabletop mini-robot demonstrations (~64-70 cm per leg):
+      - Điểm A: (0.24m, 0.92m)
+      - Điểm B: (0.88m, 0.96m)
+      - Điểm C: (0.94m, 0.28m)
+      - Điểm D: (0.24m, 0.26m)
     Exact Euclidean edge lengths:
-      - A <-> B : 1.20 m
-      - D <-> A : 1.45 m
-      - B <-> C : 1.72 m
-      - C <-> D : 2.07 m
-    Example A* shortest paths:
-      - A -> C: A -> B -> C (2.92 m) vs A -> D -> C (3.52 m)
-      - D -> B: D -> A -> B (2.65 m) vs D -> C -> B (3.79 m)
+      - A <-> B : 0.64 m (64 cm)
+      - D <-> A : 0.66 m (66 cm)
+      - B <-> C : 0.68 m (68 cm)
+      - C <-> D : 0.70 m (70 cm)
     """
-    graph = WarehouseGraph(yard_width_m=3.0, yard_height_m=3.0)
+    graph = WarehouseGraph(yard_width_m=1.2, yard_height_m=1.2)
 
-    # 1. Main 4 staggered warehouse points: A, B, C, D
+    # 1. Compact 4 warehouse stations: A, B, C, D
     coords = {
-        "A": (0.55, 2.20, "Kho A"),
-        "B": (1.70, 2.55, "Kho B"),
-        "C": (2.55, 1.05, "Kho C"),
-        "D": (0.50, 0.75, "Kho D"),
+        "A": (0.24, 0.92, "Kho A"),
+        "B": (0.88, 0.96, "Kho B"),
+        "C": (0.94, 0.28, "Kho C"),
+        "D": (0.24, 0.26, "Kho D"),
     }
 
     graph.add_node("WP_KHO_A", "Điểm A", coords["A"][0], coords["A"][1], "A", "RACK_PICKUP", "Điểm kho A")
@@ -305,11 +301,11 @@ def build_default_warehouse_graph():
             graph.add_node(rack_id, f"Kệ {wh}{idx}", cx, cy, wh, "RACK_PICKUP", f"Kệ {wh}{idx} tại {label}")
             graph.add_edge(f"WP_KHO_{wh}", rack_id, 0.0)
 
-    # 3. Connect 4 asymmetric loop edges (auto-computed exact Euclidean lengths)
-    graph.add_edge("WP_KHO_A", "WP_KHO_B")  # 1.20 m
-    graph.add_edge("WP_KHO_B", "WP_KHO_C")  # 1.72 m
-    graph.add_edge("WP_KHO_C", "WP_KHO_D")  # 2.07 m
-    graph.add_edge("WP_KHO_D", "WP_KHO_A")  # 1.45 m
+    # 3. Connect 4 compact loop edges (auto-computed exact Euclidean lengths)
+    graph.add_edge("WP_KHO_A", "WP_KHO_B")  # 0.64 m
+    graph.add_edge("WP_KHO_B", "WP_KHO_C")  # 0.68 m
+    graph.add_edge("WP_KHO_C", "WP_KHO_D")  # 0.70 m
+    graph.add_edge("WP_KHO_D", "WP_KHO_A")  # 0.66 m
 
     return graph
 

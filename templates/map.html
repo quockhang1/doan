@@ -52,6 +52,8 @@
 <script src="/static/js/map_renderer.js"></script>
 <script>
 let mapCanvas = null;
+let mapSyncTimer = null;
+let wasMovingOnMap = false;
 
 async function initMapPage() {
     mapCanvas = new WarehouseMapCanvas('warehouse-map-canvas');
@@ -67,12 +69,17 @@ async function initMapPage() {
     try {
         const wpRes = await AppUI.request('/api/map/waypoints');
         mapCanvas.setGraphData(wpRes.nodes, wpRes.edges);
+        await syncRobotOnMap(true);
         await previewRoute();
-        await syncRobotOnMap();
-        setInterval(syncRobotOnMap, 2500);
+        scheduleMapSync(1500);
     } catch (e) {
         AppUI.notify('Không thể tải sơ đồ kho lúc này.', 'error');
     }
+}
+
+function scheduleMapSync(intervalMs) {
+    if (mapSyncTimer) clearInterval(mapSyncTimer);
+    mapSyncTimer = setInterval(() => syncRobotOnMap(false), intervalMs);
 }
 
 async function previewRoute() {
@@ -97,8 +104,8 @@ async function previewRoute() {
         }
         const stops = (res.path_ids || []).map(id => AppUI.friendlyLocation(id));
         const uniqueStops = stops.filter((v, i, a) => i === 0 || a[i - 1] !== v);
-        const dist = res.total_distance_m ? ` • ${Number(res.total_distance_m).toFixed(1)} m` : '';
-        summaryBox.textContent = `${uniqueStops.join(' → ')}${dist}`;
+        const distCm = res.total_distance_m ? ` • ${Math.round(Number(res.total_distance_m) * 100)} cm` : '';
+        summaryBox.textContent = `${uniqueStops.join(' → ')}${distCm}`;
     } catch (e) {
         summaryBox.textContent = 'Chưa thể tính đường đi.';
     }
@@ -116,12 +123,13 @@ async function startRobotJourney() {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                start_wp: start,
-                goal_wp: goal,
-                stations: [start, goal]
+                start: start,
+                goal: goal
             })
         });
-        AppUI.notify(`Robot đang đi từ ${AppUI.friendlyLocation(start)} đến ${AppUI.friendlyLocation(goal)}.`, 'success');
+        wasMovingOnMap = true;
+        scheduleMapSync(350);
+        AppUI.notify(`Robot đang di chuyển từ ${AppUI.friendlyLocation(start)} đến ${AppUI.friendlyLocation(goal)}.`, 'success');
         AppUI.refreshGlobalStatus();
     } catch (e) {
         AppUI.notify(e.message, 'error');
@@ -129,26 +137,61 @@ async function startRobotJourney() {
 }
 
 async function startWarehousePatrol() {
+    const start = document.getElementById('route-start').value;
+    const loopOrder = ['WP_KHO_D', 'WP_KHO_A', 'WP_KHO_B', 'WP_KHO_C'];
+    const idx = Math.max(0, loopOrder.indexOf(start));
+    const stations = [...loopOrder.slice(idx), ...loopOrder.slice(0, idx), loopOrder[idx]];
     try {
-        await AppUI.request('/api/patrol/start', { method: 'POST' });
-        AppUI.notify('Robot đang bắt đầu tuần tra cả 4 kho.', 'success');
+        await AppUI.request('/api/kinematics/execute_route', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ stations })
+        });
+        wasMovingOnMap = true;
+        scheduleMapSync(350);
+        AppUI.notify('Robot đang bắt đầu đi một vòng qua cả 4 kho.', 'success');
         AppUI.refreshGlobalStatus();
     } catch (e) {
         AppUI.notify(e.message, 'warning');
     }
 }
 
-async function syncRobotOnMap() {
+async function syncRobotOnMap(syncStartDropdown = false) {
     try {
         const res = await fetch('/api/missions/active');
         if (!res.ok) return;
         const payload = await res.json();
         const t = payload.data && payload.data.telemetry ? payload.data.telemetry : {};
-        const loc = AppUI.friendlyLocation(t.current_node);
+        const nodeId = t.current_node_id || t.current_node || 'WP_KHO_D';
+        const loc = AppUI.friendlyLocation(nodeId);
+        const isMoving = String(t.status || '').toUpperCase() === 'NAVIGATING';
+
         const badge = document.getElementById('map-robot-badge');
-        if (badge) badge.textContent = `Đang ở ${loc}`;
+        if (badge) {
+            badge.textContent = isMoving ? `Đang chạy (${loc})` : `Đang ở ${loc}`;
+        }
+
         if (mapCanvas && typeof t.x === 'number' && typeof t.y === 'number') {
             mapCanvas.setRobotPosition(t.x, t.y, t.heading_angle || 0);
+        }
+
+        if (isMoving && !wasMovingOnMap) {
+            wasMovingOnMap = true;
+            scheduleMapSync(350);
+        } else if (!isMoving && wasMovingOnMap) {
+            wasMovingOnMap = false;
+            scheduleMapSync(1500);
+            const startSel = document.getElementById('route-start');
+            if (startSel && ['WP_KHO_A', 'WP_KHO_B', 'WP_KHO_C', 'WP_KHO_D'].includes(nodeId)) {
+                startSel.value = nodeId;
+                previewRoute();
+            }
+            AppUI.notify(`Robot đã di chuyển tới ${loc}.`, 'success');
+        } else if (syncStartDropdown) {
+            const startSel = document.getElementById('route-start');
+            if (startSel && ['WP_KHO_A', 'WP_KHO_B', 'WP_KHO_C', 'WP_KHO_D'].includes(nodeId)) {
+                startSel.value = nodeId;
+            }
         }
     } catch (e) {
         // Silent

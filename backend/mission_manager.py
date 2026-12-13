@@ -34,8 +34,8 @@ class MissionManager:
         self.blocked_nodes_set = set()
         self.lock = threading.Lock()
         self.robot_telemetry = {
-            "x": 0.50,
-            "y": 0.75,
+            "x": 0.24,
+            "y": 0.26,
             "current_node_id": "WP_KHO_D",
             "target_node_id": None,
             "status": "IDLE",
