@@ -237,10 +237,10 @@ kinematics_engine.motor_controller = update_command
 def watchdog_loop():
     global current_state
     while True:
-        time.sleep(0.05)
+        time.sleep(0.04)
         with state_lock:
-            # Only auto-stop manual remote control keys; do not abort autonomous calibrated motion
-            if current_state != "STOP" and not kinematics_engine.is_moving and (time.time() - last_cmd_time > 0.85):
+            # Tight 0.35s manual watchdog so wheels stop crisp on release
+            if current_state != "STOP" and not kinematics_engine.is_moving and (time.time() - last_cmd_time > 0.35):
                 motor_stop()
                 current_state = "STOP"
 
@@ -803,13 +803,14 @@ def api_set_arm_max_here():
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 400
 
+_last_arm_jog_seq = 0
+
 @app.route("/api/arm/jog", methods=["GET", "POST"])
 def api_jog_servo():
     """
-    Hold-to-move endpoint for each of the 4 robotic arm joints (just like /control for the car):
-    - While button is pressed/held: client sends servo=('base'|'shoulder'|'elbow'|'gripper'), dir=(-1|1), speed=(15..120).
-    - When button is released: client sends dir=0 (or calls /api/arm/stop) and servo stops immediately.
+    Hold-to-move endpoint for each of the 3 robotic arm joints (with sequence guard against late Wi-Fi packets).
     """
+    global _last_arm_jog_seq
     data = (request.get_json(silent=True) or {}) if request.method == "POST" else request.args
     servo_name = str(data.get("servo", "elbow")).lower().strip()
     try:
@@ -820,10 +821,20 @@ def api_jog_servo():
         speed = float(data.get("speed", 45))
     except ValueError:
         speed = 45.0
+    try:
+        seq = int(data.get("seq", 0))
+    except ValueError:
+        seq = 0
+
+    if seq > 0:
+        if seq < _last_arm_jog_seq and direction != 0:
+            return jsonify({"status": "ignored_stale", "seq": seq})
+        if seq > _last_arm_jog_seq:
+            _last_arm_jog_seq = seq
 
     try:
         if direction != 0:
-            robot_camera.pause_ai(0.8)
+            robot_camera.pause_ai(0.6)
         res = arm_driver.jog_servo(servo_name, direction, speed)
         return jsonify({"status": "ok", **res})
     except Exception as e:
@@ -1083,17 +1094,30 @@ def api_execute_arm_pickup():
 
 # --- MOTOR CONTROL ENDPOINTS ---
 
+_last_drive_seq = 0
+
 @app.route("/control", methods=["GET"])
 def control():
+    global _last_drive_seq
     cmd = request.args.get("cmd", "stop").lower()
     try:
         speed = int(request.args.get("speed", 40))
         speed = max(10, min(100, speed))
     except ValueError:
         speed = 40
+    try:
+        seq = int(request.args.get("seq", 0))
+    except ValueError:
+        seq = 0
+
+    if seq > 0:
+        if seq < _last_drive_seq and cmd != "stop":
+            return jsonify({"status": "ignored_stale", "seq": seq, "robot_state": current_state})
+        if seq > _last_drive_seq:
+            _last_drive_seq = seq
 
     if cmd != "stop":
-        robot_camera.pause_ai(0.8)
+        robot_camera.pause_ai(0.6)
     update_command(cmd, speed)
     return jsonify({
         "status": "ok",
@@ -4741,6 +4765,12 @@ HTML_TEMPLATE = """
 </body>
 </html>
 """
+
+@app.after_request
+def add_no_cache_headers(response):
+    if response.content_type and "text/html" in response.content_type:
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return response
 
 @app.route("/")
 def index():

@@ -83,8 +83,9 @@
         </div>
 
         <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border);">
-            <button class="btn btn-primary" id="btn-auto-grip" onclick="autoGripDetectedBox()">Tự động căn &amp; gắp hộp</button>
-            <button class="btn btn-secondary" onclick="resetArmHome()">Về vị trí nghỉ</button>
+            <button type="button" class="btn btn-primary" id="btn-auto-grip" onclick="autoGripDetectedBox()">Tự động căn &amp; gắp hộp</button>
+            <div id="auto-grip-inline-status" style="display:none; font-size:13px; color:var(--text-secondary); text-align:center; padding:4px 0;"></div>
+            <button type="button" class="btn btn-secondary" onclick="resetArmHome()">Về vị trí nghỉ</button>
         </div>
     </div>
 </div>
@@ -96,8 +97,13 @@ let driveSpeed = 55;
 let smartVisionOn = true;
 let activeDriveCmd = null;
 let driveHeartbeat = null;
+let driveAbortCtrl = null;
+let driveSeq = 0;
 let activeArmServo = null;
 let armHeartbeat = null;
+let armAbortCtrl = null;
+let armSeq = 0;
+let autoGripActive = false;
 let visionPollTimer = null;
 let autoGripPollTimer = null;
 
@@ -166,9 +172,6 @@ function stopVisionPolling() {
     }
 }
 
-let driveInFlight = false;
-let armInFlight = false;
-
 function driveStart(cmd, btn, evt) {
     if (evt) evt.preventDefault();
     if (activeDriveCmd === cmd) return;
@@ -184,14 +187,14 @@ function driveStart(cmd, btn, evt) {
     };
     if (badge) badge.textContent = labels[cmd] || 'Xe đang chạy';
     const send = () => {
-        if (driveInFlight || activeDriveCmd !== cmd) return;
-        driveInFlight = true;
-        fetch(`/control?cmd=${cmd}&speed=${driveSpeed}`)
-            .catch(() => {})
-            .finally(() => { driveInFlight = false; });
+        if (activeDriveCmd !== cmd) return;
+        if (driveAbortCtrl) driveAbortCtrl.abort();
+        driveAbortCtrl = new AbortController();
+        const seq = ++driveSeq;
+        fetch(`/control?cmd=${cmd}&speed=${driveSpeed}&seq=${seq}`, { signal: driveAbortCtrl.signal }).catch(() => {});
     };
     send();
-    driveHeartbeat = setInterval(send, 220);
+    driveHeartbeat = setInterval(send, 140);
 }
 
 function driveStop(btn) {
@@ -200,13 +203,23 @@ function driveStop(btn) {
         clearInterval(driveHeartbeat);
         driveHeartbeat = null;
     }
+    if (driveAbortCtrl) {
+        driveAbortCtrl.abort();
+        driveAbortCtrl = null;
+    }
     if (activeDriveCmd === null && btn) return;
     activeDriveCmd = null;
-    driveInFlight = false;
     document.querySelectorAll('.dpad-btn.pressed').forEach(b => b.classList.remove('pressed'));
     const badge = document.getElementById('drive-state-badge');
     if (badge) badge.textContent = 'Đang dừng';
-    fetch('/control?cmd=stop&speed=0').catch(() => {});
+    const seq = ++driveSeq;
+    fetch(`/control?cmd=stop&speed=0&seq=${seq}`).catch(() => {});
+    setTimeout(() => {
+        if (activeDriveCmd === null) {
+            const seq2 = ++driveSeq;
+            fetch(`/control?cmd=stop&speed=0&seq=${seq2}`).catch(() => {});
+        }
+    }, 80);
 }
 
 function armJogStart(servo, dir, btn, evt) {
@@ -216,15 +229,14 @@ function armJogStart(servo, dir, btn, evt) {
     activeArmServo = servo;
     if (btn) btn.classList.add('pressed');
     const send = () => {
-        if (armInFlight || activeArmServo !== servo) return;
-        armInFlight = true;
-        fetch(`/api/arm/jog?servo=${encodeURIComponent(servo)}&dir=${dir}&speed=55`)
-            .catch(() => {})
-            .finally(() => { armInFlight = false; });
+        if (activeArmServo !== servo) return;
+        if (armAbortCtrl) armAbortCtrl.abort();
+        armAbortCtrl = new AbortController();
+        const seq = ++armSeq;
+        fetch(`/api/arm/jog?servo=${encodeURIComponent(servo)}&dir=${dir}&speed=55&seq=${seq}`, { signal: armAbortCtrl.signal }).catch(() => {});
     };
     send();
-    // Anti-queue keepalive every 200ms (backend watchdog is 500ms)
-    armHeartbeat = setInterval(send, 200);
+    armHeartbeat = setInterval(send, 120);
 }
 
 function armJogStop(servo, btn) {
@@ -233,15 +245,41 @@ function armJogStop(servo, btn) {
         clearInterval(armHeartbeat);
         armHeartbeat = null;
     }
+    if (armAbortCtrl) {
+        armAbortCtrl.abort();
+        armAbortCtrl = null;
+    }
     const target = servo || activeArmServo;
     if (!target) return;
     activeArmServo = null;
-    armInFlight = false;
     document.querySelectorAll('.arm-hold-btn.pressed').forEach(b => b.classList.remove('pressed'));
-    fetch(`/api/arm/jog?servo=${encodeURIComponent(target)}&dir=0&speed=0`).catch(() => {});
+    const seq = ++armSeq;
+    fetch(`/api/arm/jog?servo=${encodeURIComponent(target)}&dir=0&speed=0&seq=${seq}`).catch(() => {});
+    setTimeout(() => {
+        if (activeArmServo === null) {
+            const seq2 = ++armSeq;
+            fetch(`/api/arm/jog?servo=${encodeURIComponent(target)}&dir=0&speed=0&seq=${seq2}`).catch(() => {});
+        }
+    }, 80);
 }
 
-let autoGripActive = false;
+function setAutoGripStatusText(text, isSuccess = false) {
+    const bar = document.getElementById('vision-status-bar');
+    const inline = document.getElementById('auto-grip-inline-status');
+    if (bar && text) {
+        bar.style.display = 'flex';
+        bar.className = isSuccess ? 'vision-status-bar found' : 'vision-status-bar';
+        bar.textContent = text;
+    }
+    if (inline) {
+        if (text) {
+            inline.style.display = 'block';
+            inline.textContent = text;
+        } else {
+            inline.style.display = 'none';
+        }
+    }
+}
 
 function setAutoGripButtonUI(running) {
     autoGripActive = running;
@@ -260,8 +298,6 @@ function setAutoGripButtonUI(running) {
 }
 
 async function autoGripDetectedBox() {
-    const bar = document.getElementById('vision-status-bar');
-
     // Toggle OFF immediately if already running
     if (autoGripActive) {
         if (autoGripPollTimer) {
@@ -272,25 +308,21 @@ async function autoGripDetectedBox() {
         try {
             await AppUI.request('/api/arm/auto_grip_stop', { method: 'POST' });
         } catch (e) {}
-        if (bar) {
-            bar.className = 'vision-status-bar';
-            bar.textContent = 'Đã dừng tự động gắp hộp.';
-        }
+        setAutoGripStatusText('Đã dừng tự động gắp hộp.', false);
         AppUI.notify('Đã dừng tự động gắp hộp.', 'info');
         return;
     }
 
     setAutoGripButtonUI(true);
+    setAutoGripStatusText('Đang bắt đầu căn chỉnh & gắp hộp...', false);
     try {
         await AppUI.request('/api/arm/auto_grip_box', { method: 'POST' });
         if (autoGripPollTimer) clearInterval(autoGripPollTimer);
         autoGripPollTimer = setInterval(async () => {
             try {
                 const st = await AppUI.request('/api/arm/auto_grip_status');
-                if (bar && st.message) {
-                    bar.style.display = 'flex';
-                    bar.className = st.success ? 'vision-status-bar found' : 'vision-status-bar';
-                    bar.textContent = st.message;
+                if (st.message) {
+                    setAutoGripStatusText(st.message, !!st.success);
                 }
                 if (!st.running) {
                     clearInterval(autoGripPollTimer);
@@ -301,9 +333,10 @@ async function autoGripDetectedBox() {
                     }
                 }
             } catch (e) {}
-        }, 450);
+        }, 400);
     } catch (e) {
         setAutoGripButtonUI(false);
+        setAutoGripStatusText('', false);
         AppUI.notify(e.message, 'error');
     }
 }
