@@ -3,8 +3,10 @@
     "turn_90_duration_s": 0.9,
     "drive_pwm": 45,
     "turn_pwm": 45,
+    "left_motor_trim": 1.0,
+    "right_motor_trim": 0.88,
     "stop_settle_delay_s": 0.35,
-    "yard_width_m": 3.0,
-    "yard_height_m": 3.0,
+    "yard_width_m": 1.2,
+    "yard_height_m": 1.2,
     "qr_camera_enabled": false
 }

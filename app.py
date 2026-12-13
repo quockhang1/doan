@@ -131,13 +131,21 @@ def init_gpio():
     GPIO.output(LSTBY, GPIO.HIGH)
     GPIO.output(RSTBY, GPIO.HIGH)
 
-def set_speed(value):
+def set_speed(left_value, right_value=None):
     if not HAS_GPIO:
         return
-    pwm_LA.ChangeDutyCycle(value)
-    pwm_LB.ChangeDutyCycle(value)
-    pwm_RA.ChangeDutyCycle(value)
-    pwm_RB.ChangeDutyCycle(value)
+    lv = max(0.0, min(100.0, float(left_value)))
+    rv = lv if right_value is None else max(0.0, min(100.0, float(right_value)))
+    pwm_LA.ChangeDutyCycle(lv)
+    pwm_LB.ChangeDutyCycle(lv)
+    pwm_RA.ChangeDutyCycle(rv)
+    pwm_RB.ChangeDutyCycle(rv)
+
+def _trimmed_straight_speeds(speed):
+    cfg = kinematics_engine.config if hasattr(kinematics_engine, "config") else {}
+    l_trim = float(cfg.get("left_motor_trim", 1.0))
+    r_trim = float(cfg.get("right_motor_trim", 0.88))
+    return max(0.0, min(100.0, speed * l_trim)), max(0.0, min(100.0, speed * r_trim))
 
 def set_left(direction):
     if not HAS_GPIO:
@@ -178,10 +186,12 @@ def set_right(direction):
         GPIO.output(RBIN2, GPIO.LOW)
 
 def motor_forward(speed=40):
-    set_left(1); set_right(1); set_speed(speed)
+    lv, rv = _trimmed_straight_speeds(speed)
+    set_left(1); set_right(1); set_speed(lv, rv)
 
 def motor_backward(speed=40):
-    set_left(-1); set_right(-1); set_speed(speed)
+    lv, rv = _trimmed_straight_speeds(speed)
+    set_left(-1); set_right(-1); set_speed(lv, rv)
 
 def motor_left(speed=40):
     set_left(-1); set_right(1); set_speed(speed)
