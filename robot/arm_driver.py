@@ -774,16 +774,28 @@ class RoboticArmDriver:
                     "pca9685_available": self.pca is not None,
                 }
 
-        engage_hold_now = False
         with self.lock:
             prev_dir = self.active_jogs[resolved]["direction"]
             if direction != 0:
                 self._isolate_joint_unlocked(resolved)
                 if resolved == "gripper" and direction < 0:
                     m.clamp_holding = False
-            elif resolved == "gripper" and prev_dir > 0 and self.angles["gripper"] > 2:
-                # User just released the CLOSE (+) button on gripper -> engage gentle continuous hold!
-                engage_hold_now = True
+            else:
+                # Immediately cut PWM on button release so servo stops spinning/straining at once!
+                self.active_jogs[resolved]["direction"] = 0
+                self.active_jogs[resolved]["last_time"] = now
+                m.set_active(False)
+                return {
+                    "servo": resolved,
+                    "channel": m.port,
+                    "direction": 0,
+                    "speed": 0,
+                    "angle": self.angles[resolved],
+                    "angles": self._angles_with_compat(),
+                    "active": {n: self.motors[n].is_active() for n in self.JOINT_ORDER},
+                    "clamp_holding": self.gripper.clamp_holding,
+                    "pca9685_available": self.pca is not None,
+                }
 
             self.active_jogs[resolved]["direction"] = direction
             self.active_jogs[resolved]["speed"] = speed
@@ -795,9 +807,6 @@ class RoboticArmDriver:
                 self._float_angles[resolved] = new_f
                 final_deg = m.set_position(new_f, seconds=0, log=True, apply_hold_bias=False)
                 self.angles[resolved] = int(final_deg)
-
-        if engage_hold_now:
-            self.gripper.engage_gentle_clamp_hold()
 
         with self.lock:
             return {
@@ -845,18 +854,9 @@ class RoboticArmDriver:
                     if d == 0:
                         continue
                     if now - jog["last_time"] > 0.30:
-                        if name == "gripper" and self.gripper.continuous_360:
-                            neutral = int(round((self.gripper.min + self.gripper.max) / 2.0)) + self.gripper.adjust
-                            if d > 0 and self.gripper.grip_hold_ticks > 0:
-                                hold_dir = -1 if self.gripper.reverse else 1
-                                self.gripper.clamp_holding = True
-                                self.gripper._send_pwm(max(90, min(570, neutral + hold_dir * max(6, self.gripper.grip_hold_ticks))))
-                            else:
-                                self.gripper.clamp_holding = False
-                                self.gripper._send_pwm(0)
-                        elif name == "gripper" and d > 0 and self.angles["gripper"] > 2:
-                            engage_gripper_after_watchdog = True
                         jog["direction"] = 0
+                        # Cut PWM immediately on watchdog timeout so servo never keeps spinning
+                        self.motors[name].set_active(False)
                         continue
 
                     m = self.motors[name]
@@ -873,16 +873,13 @@ class RoboticArmDriver:
             if engage_gripper_after_watchdog:
                 self.gripper.engage_gentle_clamp_hold()
 
-            # Thermal safety: automatically relax idle servos after 8s of inactivity so servos never overheat
+            # Thermal safety: automatically relax idle servos after 3s of inactivity so servos never overheat or spin
             with self.lock:
                 any_moving = any(j["direction"] != 0 for j in self.active_jogs.values())
                 any_active = any(self.motors[n].is_active() for n in self.JOINT_ORDER)
-            if any_active and not any_moving and not self.sequence_running and (now - self._last_cmd_time) >= self.idle_relax_seconds:
+            if any_active and not any_moving and not self.sequence_running and (now - self._last_cmd_time) >= 3.0:
                 self.set_active(False, None, keep_gripper_clamp=False)
-                print("[ARM THERMAL-SAFE] Tự động thả lỏng PWM sau 8s nghỉ để bảo vệ servo.")
-            elif (now - last_keepalive) >= 0.30:
-                last_keepalive = now
-                self._refresh_locked_servos()
+                print("[ARM THERMAL-SAFE] Tự động ngắt PWM sau 3s nghỉ để bảo vệ servo.")
 
     def _refresh_locked_servos(self):
         """
