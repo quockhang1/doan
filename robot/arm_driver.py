@@ -781,10 +781,14 @@ class RoboticArmDriver:
                 if resolved == "gripper" and direction < 0:
                     m.clamp_holding = False
             else:
-                # Immediately cut PWM on button release so servo stops spinning/straining at once!
+                # Stop motion immediately and HOLD exact current angle (0 extra stall ticks) so arm stays up!
                 self.active_jogs[resolved]["direction"] = 0
                 self.active_jogs[resolved]["last_time"] = now
-                m.set_active(False)
+                m._abort_ramp = True
+                m.clamp_holding = False
+                if m.is_active():
+                    out_tick = m._compute_pwm_tick(m.position, extra_hold_ticks=0)
+                    m._send_pwm(out_tick)
                 return {
                     "servo": resolved,
                     "channel": m.port,
@@ -793,7 +797,7 @@ class RoboticArmDriver:
                     "angle": self.angles[resolved],
                     "angles": self._angles_with_compat(),
                     "active": {n: self.motors[n].is_active() for n in self.JOINT_ORDER},
-                    "clamp_holding": self.gripper.clamp_holding,
+                    "clamp_holding": False,
                     "pca9685_available": self.pca is not None,
                 }
 
@@ -855,8 +859,12 @@ class RoboticArmDriver:
                         continue
                     if now - jog["last_time"] > 0.30:
                         jog["direction"] = 0
-                        # Cut PWM immediately on watchdog timeout so servo never keeps spinning
-                        self.motors[name].set_active(False)
+                        # Stop incrementing angle but keep holding exact current position so arm never drops!
+                        m_stop = self.motors[name]
+                        m_stop._abort_ramp = True
+                        m_stop.clamp_holding = False
+                        if m_stop.is_active():
+                            m_stop._send_pwm(m_stop._compute_pwm_tick(m_stop.position, extra_hold_ticks=0))
                         continue
 
                     m = self.motors[name]
@@ -873,13 +881,11 @@ class RoboticArmDriver:
             if engage_gripper_after_watchdog:
                 self.gripper.engage_gentle_clamp_hold()
 
-            # Thermal safety: automatically relax idle servos after 3s of inactivity so servos never overheat or spin
-            with self.lock:
-                any_moving = any(j["direction"] != 0 for j in self.active_jogs.values())
-                any_active = any(self.motors[n].is_active() for n in self.JOINT_ORDER)
-            if any_active and not any_moving and not self.sequence_running and (now - self._last_cmd_time) >= 3.0:
-                self.set_active(False, None, keep_gripper_clamp=False)
-                print("[ARM THERMAL-SAFE] Tự động ngắt PWM sau 3s nghỉ để bảo vệ servo.")
+            # Only refresh PCA9685 if chip suffered a brownout reset (SLEEP=1); do NOT auto-drop held arm!
+            if (now - last_keepalive) >= 0.50:
+                last_keepalive = now
+                if self.pca is not None and hasattr(self.pca, "is_chip_reset") and self.pca.is_chip_reset():
+                    self._refresh_locked_servos()
 
     def _refresh_locked_servos(self):
         """
