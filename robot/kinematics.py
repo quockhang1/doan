@@ -26,11 +26,13 @@ CALIBRATION_FILE = os.path.join(os.path.dirname(__file__), "calibration.json")
 DEFAULT_CALIBRATION = {
     "linear_speed_mps": 0.35,      # 0.35 meters/second at 40% PWM (35 cm/s)
     "turn_90_duration_s": 0.85,    # 0.85 seconds to turn 90 degrees at 40% PWM
-    "drive_pwm": 40,               # Motor PWM duty cycle for straight driving (%)
-    "turn_pwm": 40,                # Motor PWM duty cycle for turning (%)
+    "drive_pwm": 45,               # Motor PWM duty cycle for straight driving (%)
+    "turn_pwm": 45,                # Motor PWM duty cycle for turning (%)
+    "left_motor_trim": 1.05,       # Left wheels trim multiplier
+    "right_motor_trim": 0.78,      # Right wheels trim multiplier (compensates leftward drift)
     "stop_settle_delay_s": 0.35,   # Inertia damping delay after each move
-    "yard_width_m": 3.0,           # Physical yard width in meters
-    "yard_height_m": 3.0,          # Physical yard height in meters
+    "yard_width_m": 1.2,           # Physical yard width in meters
+    "yard_height_m": 1.2,          # Physical yard height in meters
     "qr_camera_enabled": False,    # Camera QR verification (reserved for future upgrade)
 }
 
