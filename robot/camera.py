@@ -65,6 +65,7 @@ class RobotCamera:
         self.yolo_live_enabled = False
         self.ai_stream_viewers = 0
         self.stream_viewers = 0
+        self._ai_pause_until = 0.0
         self._hw_lock = threading.Lock()
         self._idle_timer = None
         self.is_running = False
@@ -142,6 +143,10 @@ class RobotCamera:
         except Exception:
             pass
 
+
+    def pause_ai(self, seconds=0.8):
+        """Temporarily pauses heavy YOLO CPU inference while user is actively driving/jogging."""
+        self._ai_pause_until = max(self._ai_pause_until, time.time() + float(seconds))
 
     def acquire_viewer(self):
         """Increment active viewer count and start camera hardware on demand."""
@@ -369,19 +374,19 @@ class RobotCamera:
                 if frame_bytes:
                     yield (b'--frame\r\n'
                            b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
-                time.sleep(0.05)  # 20 FPS is smooth, reliable, and prevents network saturation
+                time.sleep(0.07)  # ~14 FPS keeps Wi-Fi latency low for real-time controls
         except (GeneratorExit, ConnectionResetError, BrokenPipeError):
             pass
         finally:
             self.release_viewer()
 
     def _yolo_loop(self):
-        """On-demand background YOLOv8 loop (runs only when Camera AI live scan is active)."""
+        """On-demand background YOLOv8 loop (yields CPU immediately during manual driving/arm jog)."""
         from robot.yolo_detector import yolo_detector
         while self.is_running:
             active = self.yolo_live_enabled or (self.ai_stream_viewers > 0)
-            if not active:
-                time.sleep(0.25)
+            if not active or time.time() < self._ai_pause_until:
+                time.sleep(0.20)
                 continue
 
             t0 = time.time()
@@ -394,7 +399,7 @@ class RobotCamera:
                 try:
                     dets = yolo_detector.detect(frame_copy)
                     annotated = yolo_detector.draw_detections(frame_copy, dets)
-                    ret, buf = cv2.imencode('.jpg', annotated, [cv2.IMWRITE_JPEG_QUALITY, 78])
+                    ret, buf = cv2.imencode('.jpg', annotated, [cv2.IMWRITE_JPEG_QUALITY, 68])
                     if ret:
                         with self.lock:
                             self.last_detections = dets
@@ -403,7 +408,7 @@ class RobotCamera:
                     print(f"[CAMERA YOLO] Inference error: {e}")
 
             elapsed = time.time() - t0
-            time.sleep(max(0.05, 0.25 - elapsed))
+            time.sleep(max(0.10, 0.45 - elapsed))
 
     def set_yolo_live(self, enabled: bool):
         self.yolo_live_enabled = bool(enabled)
@@ -461,7 +466,7 @@ class RobotCamera:
                 if frame_bytes:
                     yield (b'--frame\r\n'
                            b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
-                time.sleep(0.10)
+                time.sleep(0.15)
         except (GeneratorExit, ConnectionResetError, BrokenPipeError):
             pass
         finally:

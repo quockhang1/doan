@@ -840,7 +840,7 @@ class RoboticArmDriver:
                     d = jog["direction"]
                     if d == 0:
                         continue
-                    if now - jog["last_time"] > 0.35:
+                    if now - jog["last_time"] > 0.50:
                         if name == "gripper" and self.gripper.continuous_360:
                             neutral = int(round((self.gripper.min + self.gripper.max) / 2.0)) + self.gripper.adjust
                             if d > 0 and self.gripper.grip_hold_ticks > 0:

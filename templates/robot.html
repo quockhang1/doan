@@ -136,7 +136,7 @@ function toggleSmartVision() {
 }
 
 async function pollBoxDetection() {
-    if (!smartVisionOn || document.hidden) return;
+    if (!smartVisionOn || document.hidden || activeDriveCmd || activeArmServo) return;
     const bar = document.getElementById('vision-status-bar');
     if (!bar) return;
     try {
@@ -156,7 +156,7 @@ async function pollBoxDetection() {
 function startVisionPolling() {
     stopVisionPolling();
     pollBoxDetection();
-    visionPollTimer = setInterval(pollBoxDetection, 900);
+    visionPollTimer = setInterval(pollBoxDetection, 1600);
 }
 
 function stopVisionPolling() {
@@ -166,7 +166,10 @@ function stopVisionPolling() {
     }
 }
 
-async function driveStart(cmd, btn, evt) {
+let driveInFlight = false;
+let armInFlight = false;
+
+function driveStart(cmd, btn, evt) {
     if (evt) evt.preventDefault();
     if (activeDriveCmd === cmd) return;
     driveStop();
@@ -180,12 +183,18 @@ async function driveStart(cmd, btn, evt) {
         right: 'Xe đang rẽ phải'
     };
     if (badge) badge.textContent = labels[cmd] || 'Xe đang chạy';
-    const send = () => fetch(`/control?cmd=${cmd}&speed=${driveSpeed}`).catch(() => {});
+    const send = () => {
+        if (driveInFlight || activeDriveCmd !== cmd) return;
+        driveInFlight = true;
+        fetch(`/control?cmd=${cmd}&speed=${driveSpeed}`)
+            .catch(() => {})
+            .finally(() => { driveInFlight = false; });
+    };
     send();
-    driveHeartbeat = setInterval(send, 180);
+    driveHeartbeat = setInterval(send, 220);
 }
 
-async function driveStop(btn) {
+function driveStop(btn) {
     if (btn) btn.classList.remove('pressed');
     if (driveHeartbeat) {
         clearInterval(driveHeartbeat);
@@ -193,27 +202,29 @@ async function driveStop(btn) {
     }
     if (activeDriveCmd === null && btn) return;
     activeDriveCmd = null;
+    driveInFlight = false;
     document.querySelectorAll('.dpad-btn.pressed').forEach(b => b.classList.remove('pressed'));
     const badge = document.getElementById('drive-state-badge');
     if (badge) badge.textContent = 'Đang dừng';
-    try {
-        await fetch('/control?cmd=stop&speed=0');
-    } catch (e) {}
+    fetch('/control?cmd=stop&speed=0').catch(() => {});
 }
 
 function armJogStart(servo, dir, btn, evt) {
     if (evt) evt.preventDefault();
+    if (activeArmServo === servo && armHeartbeat) return;
     armJogStop(activeArmServo);
     activeArmServo = servo;
     if (btn) btn.classList.add('pressed');
-    const send = () => fetch('/api/arm/jog', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ servo, dir, speed: 50 })
-    }).catch(() => {});
+    const send = () => {
+        if (armInFlight || activeArmServo !== servo) return;
+        armInFlight = true;
+        fetch(`/api/arm/jog?servo=${encodeURIComponent(servo)}&dir=${dir}&speed=55`)
+            .catch(() => {})
+            .finally(() => { armInFlight = false; });
+    };
     send();
-    // Keepalive every 140ms (backend watchdog timeout is 350ms)
-    armHeartbeat = setInterval(send, 140);
+    // Anti-queue keepalive every 200ms (backend watchdog is 500ms)
+    armHeartbeat = setInterval(send, 200);
 }
 
 function armJogStop(servo, btn) {
@@ -225,12 +236,9 @@ function armJogStop(servo, btn) {
     const target = servo || activeArmServo;
     if (!target) return;
     activeArmServo = null;
+    armInFlight = false;
     document.querySelectorAll('.arm-hold-btn.pressed').forEach(b => b.classList.remove('pressed'));
-    fetch('/api/arm/jog', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ servo: target, dir: 0, speed: 0 })
-    }).catch(() => {});
+    fetch(`/api/arm/jog?servo=${encodeURIComponent(target)}&dir=0&speed=0`).catch(() => {});
 }
 
 async function autoGripDetectedBox() {

@@ -822,6 +822,8 @@ def api_jog_servo():
         speed = 45.0
 
     try:
+        if direction != 0:
+            robot_camera.pause_ai(0.8)
         res = arm_driver.jog_servo(servo_name, direction, speed)
         return jsonify({"status": "ok", **res})
     except Exception as e:
@@ -1069,6 +1071,8 @@ def control():
     except ValueError:
         speed = 40
 
+    if cmd != "stop":
+        robot_camera.pause_ai(0.8)
     update_command(cmd, speed)
     return jsonify({
         "status": "ok",

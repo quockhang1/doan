@@ -173,7 +173,8 @@ class YoloV8Detector:
 
             if HAS_CV2:
                 try:
-                    cv2.setNumThreads(4)
+                    # Use max 2 threads so Raspberry Pi 4B keeps 2 CPU cores free for Flask, GPIO & I2C
+                    cv2.setNumThreads(2)
                 except Exception:
                     pass
 
