@@ -83,7 +83,7 @@
         </div>
 
         <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border);">
-            <button type="button" class="btn btn-primary" id="btn-auto-grip" onclick="autoGripDetectedBox()">Tự động căn &amp; gắp hộp</button>
+            <button type="button" class="btn btn-primary" id="btn-auto-grip" onclick="autoGripDetectedBox()">Tự động gắp hộp</button>
             <div id="auto-grip-inline-status" style="display:none; font-size:13px; color:var(--text-secondary); text-align:center; padding:4px 0;"></div>
             <button type="button" class="btn btn-secondary" onclick="resetArmHome()">Về vị trí nghỉ</button>
         </div>
@@ -291,7 +291,7 @@ function setAutoGripButtonUI(running) {
         btn.classList.remove('btn-primary');
         btn.classList.add('btn-danger');
     } else {
-        btn.textContent = 'Tự động căn & gắp hộp';
+        btn.textContent = 'Tự động gắp hộp';
         btn.classList.remove('btn-danger');
         btn.classList.add('btn-primary');
     }
