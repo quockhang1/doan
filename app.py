@@ -4813,10 +4813,25 @@ def start_https_server(ip_addr, port=5443):
         return
     try:
         import ssl
-        from werkzeug.serving import make_server
+        from werkzeug.serving import make_server, WSGIRequestHandler
+
+        class QuietHTTPSRequestHandler(WSGIRequestHandler):
+            def handle(self):
+                try:
+                    super().handle()
+                except (BrokenPipeError, ConnectionResetError, ssl.SSLError, OSError):
+                    pass
+
+            def run_wsgi(self):
+                try:
+                    super().run_wsgi()
+                except (BrokenPipeError, ConnectionResetError, ssl.SSLError, OSError):
+                    pass
+
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.options |= getattr(ssl, "OP_IGNORE_UNEXPECTED_EOF", 0)
         ctx.load_cert_chain(cert_path, key_path)
-        srv = make_server("0.0.0.0", port, app, threaded=True, ssl_context=ctx)
+        srv = make_server("0.0.0.0", port, app, threaded=True, ssl_context=ctx, request_handler=QuietHTTPSRequestHandler)
         print(f"[SMART WAREHOUSE HTTPS] Mobile Mic URL: https://{ip_addr}:{port}/home")
         srv.serve_forever()
     except Exception as e:
