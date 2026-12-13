@@ -166,7 +166,11 @@ function toggleMobileMenu(forceClose = false) {
 
 async function emergencyStopAll() {
     try {
+        if (typeof driveStop === 'function') driveStop();
+        if (typeof armJogStop === 'function') armJogStop();
+        if (typeof setAutoGripButtonUI === 'function') setAutoGripButtonUI(false);
         await fetch('/api/kinematics/emergency_stop', { method: 'POST' });
+        await fetch('/api/arm/auto_grip_stop', { method: 'POST' });
         await fetch('/control?cmd=stop&speed=0');
         await fetch('/api/arm/stop', { method: 'POST' });
         AppUI.notify('Đã dừng toàn bộ hoạt động của robot để đảm bảo an toàn.', 'warning');
