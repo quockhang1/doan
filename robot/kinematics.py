@@ -29,7 +29,7 @@ DEFAULT_CALIBRATION = {
     "drive_pwm": 45,               # Motor PWM duty cycle for straight driving (%)
     "turn_pwm": 45,                # Motor PWM duty cycle for turning (%)
     "left_motor_trim": 1.0,        # Left wheels trim multiplier
-    "right_motor_trim": 0.84,      # Right wheels trim multiplier (balanced straight drive)
+    "right_motor_trim": 0.86,      # Right wheels trim multiplier (balanced straight drive)
     "stop_settle_delay_s": 0.35,   # Inertia damping delay after each move
     "yard_width_m": 1.2,           # Physical yard width in meters
     "yard_height_m": 1.2,          # Physical yard height in meters

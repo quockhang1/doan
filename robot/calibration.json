@@ -4,7 +4,7 @@
     "drive_pwm": 45,
     "turn_pwm": 45,
     "left_motor_trim": 1.0,
-    "right_motor_trim": 0.84,
+    "right_motor_trim": 0.86,
     "stop_settle_delay_s": 0.35,
     "yard_width_m": 1.2,
     "yard_height_m": 1.2,
