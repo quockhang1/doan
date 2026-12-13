@@ -418,23 +418,27 @@ class YoloV8Detector:
         if not is_very_close and not recently_seen:
             return []
 
-        # Estimate close-up box bounds via largest central/lower contour or recent target box
+        # Estimate tight close-up box X-span using upper-middle band (y=10%..68%) to ignore floor glare
         bbox = None
         try:
             gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
-            blur = cv2.GaussianBlur(gray, (7, 7), 0)
-            edges = cv2.Canny(blur, 30, 100)
-            kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (9, 9))
-            closed = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, kernel, iterations=2)
-            cnts, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            y_top = int(h0 * 0.10)
+            y_bot = int(h0 * 0.68)
+            band = cv2.GaussianBlur(gray[y_top:y_bot, :], (7, 7), 0)
+            _, th = cv2.threshold(band, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+            kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7))
+            th = cv2.morphologyEx(th, cv2.MORPH_OPEN, kernel, iterations=2)
+            cnts, _ = cv2.findContours(th, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             best_area = 0
+            band_area = max(1.0, float(w0 * (y_bot - y_top)))
             for c in cnts:
                 x, y, bw, bh = cv2.boundingRect(c)
-                a = bw * bh
-                ratio = a / max(1.0, float(w0 * h0))
-                if 0.12 <= ratio <= 0.96 and a > best_area:
-                    best_area = a
-                    bbox = [x, y, x + bw, y + bh]
+                area = cv2.contourArea(c)
+                if bw > w0 * 0.85 or bw < w0 * 0.12 or area < (band_area * 0.08):
+                    continue
+                if area > best_area:
+                    best_area = area
+                    bbox = [x, int(h0 * 0.08), x + bw, int(h0 * 0.92)]
         except Exception:
             bbox = None
 
@@ -442,7 +446,7 @@ class YoloV8Detector:
             if self.last_valid_target is not None:
                 bbox = list(self.last_valid_target["bbox"])
             else:
-                bbox = [int(w0 * 0.18), int(h0 * 0.22), int(w0 * 0.82), int(h0 * 0.92)]
+                bbox = [int(w0 * 0.25), int(h0 * 0.15), int(w0 * 0.75), int(h0 * 0.90)]
 
         x1, y1, x2, y2 = bbox
         cx_px = int((x1 + x2) / 2)

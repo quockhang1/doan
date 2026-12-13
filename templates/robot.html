@@ -241,13 +241,46 @@ function armJogStop(servo, btn) {
     fetch(`/api/arm/jog?servo=${encodeURIComponent(target)}&dir=0&speed=0`).catch(() => {});
 }
 
-async function autoGripDetectedBox() {
+let autoGripActive = false;
+
+function setAutoGripButtonUI(running) {
+    autoGripActive = running;
     const btn = document.getElementById('btn-auto-grip');
-    const bar = document.getElementById('vision-status-bar');
-    if (btn) {
-        btn.disabled = true;
-        btn.textContent = 'Đang căn chỉnh & gắp...';
+    if (!btn) return;
+    btn.disabled = false;
+    if (running) {
+        btn.textContent = 'Dừng tự gắp';
+        btn.classList.remove('btn-primary');
+        btn.classList.add('btn-danger');
+    } else {
+        btn.textContent = 'Tự động căn & gắp hộp';
+        btn.classList.remove('btn-danger');
+        btn.classList.add('btn-primary');
     }
+}
+
+async function autoGripDetectedBox() {
+    const bar = document.getElementById('vision-status-bar');
+
+    // Toggle OFF immediately if already running
+    if (autoGripActive) {
+        if (autoGripPollTimer) {
+            clearInterval(autoGripPollTimer);
+            autoGripPollTimer = null;
+        }
+        setAutoGripButtonUI(false);
+        try {
+            await AppUI.request('/api/arm/auto_grip_stop', { method: 'POST' });
+        } catch (e) {}
+        if (bar) {
+            bar.className = 'vision-status-bar';
+            bar.textContent = 'Đã dừng tự động gắp hộp.';
+        }
+        AppUI.notify('Đã dừng tự động gắp hộp.', 'info');
+        return;
+    }
+
+    setAutoGripButtonUI(true);
     try {
         await AppUI.request('/api/arm/auto_grip_box', { method: 'POST' });
         if (autoGripPollTimer) clearInterval(autoGripPollTimer);
@@ -262,10 +295,7 @@ async function autoGripDetectedBox() {
                 if (!st.running) {
                     clearInterval(autoGripPollTimer);
                     autoGripPollTimer = null;
-                    if (btn) {
-                        btn.disabled = false;
-                        btn.textContent = 'Tự động căn & gắp hộp';
-                    }
+                    setAutoGripButtonUI(false);
                     if (st.message) {
                         AppUI.notify(st.message, st.success ? 'success' : 'warning');
                     }
@@ -273,10 +303,7 @@ async function autoGripDetectedBox() {
             } catch (e) {}
         }, 450);
     } catch (e) {
-        if (btn) {
-            btn.disabled = false;
-            btn.textContent = 'Tự động căn & gắp hộp';
-        }
+        setAutoGripButtonUI(false);
         AppUI.notify(e.message, 'error');
     }
 }

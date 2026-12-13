@@ -913,10 +913,15 @@ def _auto_grip_box_worker():
 
     auto_grip_abort = False
     _set_auto_grip_state(running=True, stage="SEARCHING", message="Đang quan sát tìm hộp hàng...", success=None)
-    robot_camera.acquire_viewer()
+    acquired_cam = False
+    if not robot_camera.is_running:
+        robot_camera.acquire_viewer()
+        acquired_cam = True
+    # Pause background YOLO loop so it never contends with auto-grip on Pi CPU/lock
+    robot_camera.pause_ai(25.0)
     try:
         yolo_detector.ensure_loaded()
-        time.sleep(0.25)
+        time.sleep(0.20)
 
         def grab_best_box():
             frame = None
@@ -932,18 +937,14 @@ def _auto_grip_box_worker():
         # Phase 1: Horizontal alignment (turn gently until box is centered)
         target = None
         fw, fh = 640, 480
-        for _ in range(6):
+        for _ in range(5):
             if auto_grip_abort:
                 _set_auto_grip_state(running=False, stage="ABORTED", message="Đã dừng thao tác gắp hộp.", success=False)
                 return
             target, fw, fh = grab_best_box()
             if target is None:
-                time.sleep(0.20)
-                target, fw, fh = grab_best_box()
-            if target is None:
                 dist_cm = safety_monitor.get_status().get("distance_cm", 999)
                 if dist_cm is not None and dist_cm <= 22:
-                    # Box is right in front of the ultrasonic sensor (too close for full-frame YOLO)
                     target = {"dx_norm": 0.0, "area_ratio": 0.45, "center": [fw // 2, int(fh * 0.65)]}
                     break
                 stop_motors()
@@ -951,20 +952,20 @@ def _auto_grip_box_worker():
                 return
 
             dx = float(target.get("dx_norm", 0.0))
-            if abs(dx) <= 0.14:
+            if abs(dx) <= 0.16:
                 break
 
             turn_cmd = "left" if dx < 0 else "right"
             dir_vi = "trái" if dx < 0 else "phải"
-            pulse_s = max(0.09, min(0.22, abs(dx) * 0.30))
+            pulse_s = max(0.08, min(0.20, abs(dx) * 0.28))
             _set_auto_grip_state(stage="ALIGNING", message=f"Đang xoay nhẹ sang {dir_vi} để căn giữa hộp...")
             update_command(turn_cmd, 38)
             time.sleep(pulse_s)
             stop_motors()
-            time.sleep(0.28)
+            time.sleep(0.25)
 
         # Phase 2: Approach gently if box is still far
-        for _ in range(4):
+        for _ in range(3):
             if auto_grip_abort:
                 stop_motors()
                 _set_auto_grip_state(running=False, stage="ABORTED", message="Đã dừng thao tác gắp hộp.", success=False)
@@ -972,44 +973,42 @@ def _auto_grip_box_worker():
             target, fw, fh = grab_best_box()
             if target is None:
                 break
-            area_ratio = float(target.get("area_ratio", 0.12))
+            area_ratio = float(target.get("area_ratio", 0.15))
             dist_cm = safety_monitor.get_status().get("distance_cm", 999)
-            if area_ratio >= 0.085 or (dist_cm is not None and dist_cm <= 16):
+            if area_ratio >= 0.09 or (dist_cm is not None and dist_cm <= 18):
                 break
             _set_auto_grip_state(stage="APPROACHING", message="Đang tiến nhẹ lại gần hộp hàng...")
             update_command("forward", 35)
             time.sleep(0.18)
             stop_motors()
-            time.sleep(0.28)
+            time.sleep(0.25)
 
         stop_motors()
         if auto_grip_abort:
             _set_auto_grip_state(running=False, stage="ABORTED", message="Đã dừng thao tác gắp hộp.", success=False)
             return
 
-        # Re-read final box position to compute exact reach (elbow) & height (shoulder)
-        final_target, fw, fh = grab_best_box()
-        if final_target is not None:
-            target = final_target
-
-        area_ratio = float(target.get("area_ratio", 0.15)) if target else 0.15
-        cy_px = target["center"][1] if (target and "center" in target) else int(fh * 0.65)
+        area_ratio = float(target.get("area_ratio", 0.20)) if target else 0.20
+        cy_px = target["center"][1] if (target and "center" in target) else int(fh * 0.60)
         cy_norm = max(0.0, min(1.0, cy_px / max(1.0, float(fh))))
 
-        reach_deg = int(round(max(45, min(95, 92 - (area_ratio * 160.0)))))
-        height_deg = int(round(max(15, min(70, 55 - (cy_norm * 35.0)))))
+        reach_deg = int(round(max(45, min(90, 88 - (area_ratio * 130.0)))))
+        height_deg = int(round(max(15, min(65, 52 - (cy_norm * 32.0)))))
         lift_deg = min(85, height_deg + 30)
 
         # Phase 3: Open gripper -> reach & position -> clamp with continuous hold -> lift
         _set_auto_grip_state(stage="OPENING", message="Đang mở mỏ kẹp và đưa cánh tay tới hộp...")
         arm_driver.set_servo_angle("gripper", 0, seconds=0.35)
         if auto_grip_abort:
+            _set_auto_grip_state(running=False, stage="ABORTED", message="Đã dừng thao tác gắp hộp.", success=False)
             return
         arm_driver.set_servo_angle("shoulder", height_deg, seconds=0.55)
         if auto_grip_abort:
+            _set_auto_grip_state(running=False, stage="ABORTED", message="Đã dừng thao tác gắp hộp.", success=False)
             return
         arm_driver.set_servo_angle("elbow", reach_deg, seconds=0.60)
         if auto_grip_abort:
+            _set_auto_grip_state(running=False, stage="ABORTED", message="Đã dừng thao tác gắp hộp.", success=False)
             return
 
         _set_auto_grip_state(stage="GRIPPING", message="Đang kẹp chặt hộp hàng...")
@@ -1017,6 +1016,7 @@ def _auto_grip_box_worker():
         arm_driver.engage_gripper_hold()
         time.sleep(0.25)
         if auto_grip_abort:
+            _set_auto_grip_state(running=False, stage="ABORTED", message="Đã dừng thao tác gắp hộp.", success=False)
             return
 
         _set_auto_grip_state(stage="LIFTING", message="Đang nhấc hộp hàng lên an toàn...")
@@ -1029,7 +1029,12 @@ def _auto_grip_box_worker():
         _set_auto_grip_state(running=False, stage="ERROR", message=f"Không thể hoàn thành thao tác gắp: {e}", success=False)
     finally:
         stop_motors()
-        robot_camera.release_viewer()
+        robot_camera._ai_pause_until = 0.0
+        if acquired_cam:
+            robot_camera.release_viewer()
+        with auto_grip_lock:
+            if auto_grip_state["running"]:
+                auto_grip_state["running"] = False
 
 
 @app.route("/api/arm/auto_grip_box", methods=["POST"])
@@ -1037,10 +1042,21 @@ def api_arm_auto_grip_box():
     """Starts vision-guided box alignment and gripping sequence."""
     with auto_grip_lock:
         if auto_grip_state["running"]:
-            return jsonify({"status": "success", "message": "Cánh tay đang thực hiện căn chỉnh và gắp hộp."})
+            return jsonify({"status": "success", "running": True, "message": "Cánh tay đang thực hiện căn chỉnh và gắp hộp."})
     t = threading.Thread(target=_auto_grip_box_worker, daemon=True)
     t.start()
-    return jsonify({"status": "success", "message": "Đang bắt đầu căn chỉnh và gắp hộp hàng."})
+    return jsonify({"status": "success", "running": True, "message": "Đang bắt đầu căn chỉnh và gắp hộp hàng."})
+
+
+@app.route("/api/arm/auto_grip_stop", methods=["POST"])
+def api_arm_auto_grip_stop():
+    """Immediately cancels active auto-grip sequence and stops motors/arm."""
+    global auto_grip_abort
+    auto_grip_abort = True
+    stop_motors()
+    arm_driver.stop_servo(None)
+    _set_auto_grip_state(running=False, stage="STOPPED", message="Đã dừng tự động gắp hộp.", success=False)
+    return jsonify({"status": "success", "running": False, "message": "Đã dừng tự động gắp hộp."})
 
 
 @app.route("/api/arm/auto_grip_status", methods=["GET"])
