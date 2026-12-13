@@ -50,7 +50,7 @@ DEFAULT_MOTOR_PARAMS = {
         "port": 2, "label": "CH2 - Mỏ Kẹp",
         "min": 102, "max": 512, "adjust": 0, "reverse": False,
         "min_deg": 0, "max_deg": 180, "default_deg": 90,
-        "grip_hold_ticks": 0,
+        "grip_hold_ticks": 4,
         "continuous_360": False,
     },
 }
@@ -675,8 +675,9 @@ class RoboticArmDriver:
             self._isolate_joint_unlocked(resolved)
             self.active_jogs[resolved]["direction"] = 0
 
-        # Never apply extra stall preload ticks; hold exact angle safely without overheating
-        final_deg = m.set_position(float(angle), seconds=float(seconds), log=True, apply_hold_bias=False)
+        # Apply gentle +4 tick hold ONLY on gripper (CH2) when closing (>2 deg); CH0/CH1 always 0 extra ticks
+        is_closing_grip = (resolved == "gripper" and float(angle) > 2.0)
+        final_deg = m.set_position(float(angle), seconds=float(seconds), log=True, apply_hold_bias=is_closing_grip)
         with self.lock:
             self._float_angles[resolved] = float(final_deg)
             self.angles[resolved] = int(final_deg)
@@ -781,13 +782,19 @@ class RoboticArmDriver:
                 if resolved == "gripper" and direction < 0:
                     m.clamp_holding = False
             else:
-                # Stop motion immediately and HOLD exact current angle (0 extra stall ticks) so arm stays up!
+                # Stop motion immediately and HOLD exact current angle (gentle +4 tick hold ONLY on CH2 after clamping)
                 self.active_jogs[resolved]["direction"] = 0
                 self.active_jogs[resolved]["last_time"] = now
                 m._abort_ramp = True
-                m.clamp_holding = False
+                if resolved == "gripper" and prev_dir > 0 and self.angles["gripper"] > 2:
+                    m.clamp_holding = True
+                    extra = m.grip_hold_ticks
+                else:
+                    if resolved == "gripper":
+                        m.clamp_holding = False
+                    extra = 0
                 if m.is_active():
-                    out_tick = m._compute_pwm_tick(m.position, extra_hold_ticks=0)
+                    out_tick = m._compute_pwm_tick(m.position, extra_hold_ticks=extra)
                     m._send_pwm(out_tick)
                 return {
                     "servo": resolved,
@@ -797,7 +804,7 @@ class RoboticArmDriver:
                     "angle": self.angles[resolved],
                     "angles": self._angles_with_compat(),
                     "active": {n: self.motors[n].is_active() for n in self.JOINT_ORDER},
-                    "clamp_holding": False,
+                    "clamp_holding": self.gripper.clamp_holding,
                     "pca9685_available": self.pca is not None,
                 }
 

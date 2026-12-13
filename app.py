@@ -983,8 +983,8 @@ def _auto_grip_box_worker():
             _set_auto_grip_state(running=False, stage="ABORTED", message="Đã dừng tự động gắp hộp.", success=False)
             return
 
-        _set_auto_grip_state(stage="GRIPPING", message="Đang kẹp nhẹ hộp hàng...")
-        arm_driver.set_servo_angle("gripper", 75, seconds=0.55)
+        _set_auto_grip_state(stage="GRIPPING", message="Đang kẹp giữ hộp hàng...")
+        arm_driver.set_servo_angle("gripper", 95, seconds=0.55)
         time.sleep(0.25)
         if auto_grip_abort:
             _set_auto_grip_state(running=False, stage="ABORTED", message="Đã dừng tự động gắp hộp.", success=False)
@@ -994,7 +994,7 @@ def _auto_grip_box_worker():
         arm_driver.set_servo_angle("shoulder", lift_deg, seconds=0.80)
         time.sleep(0.20)
 
-        _set_auto_grip_state(running=False, stage="DONE", message="Đã gắp và nhấc hộp hàng thành công! (Servo sẽ tự thả nghỉ sau 8 giây để chống nóng.)", success=True)
+        _set_auto_grip_state(running=False, stage="DONE", message="Đã kẹp giữ và nhấc hộp hàng thành công!", success=True)
     except Exception as e:
         _set_auto_grip_state(running=False, stage="ERROR", message=f"Không thể hoàn thành thao tác gắp: {e}", success=False)
     finally:
