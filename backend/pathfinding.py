@@ -224,12 +224,16 @@ class WarehouseGraph:
                 combined_actions.append(act_copy)
                 step_counter += 1
 
-            # Update heading for next leg
+            # Update heading for next leg (skip zero-distance alias nodes like WP_BASE <-> WP_KHO_D)
             coords = leg_res["path_coords"]
-            if len(coords) >= 2:
-                current_heading = kinematics_engine.calculate_heading_deg(
-                    coords[-2]["x"], coords[-2]["y"], coords[-1]["x"], coords[-1]["y"]
-                )
+            for k in range(len(coords) - 1, 0, -1):
+                dx = coords[k]["x"] - coords[k - 1]["x"]
+                dy = coords[k]["y"] - coords[k - 1]["y"]
+                if abs(dx) > 1e-3 or abs(dy) > 1e-3:
+                    current_heading = kinematics_engine.calculate_heading_deg(
+                        coords[k - 1]["x"], coords[k - 1]["y"], coords[k]["x"], coords[k]["y"]
+                    )
+                    break
 
             # If intermediate station, add dwell action
             if i < len(stations) - 2:
@@ -259,82 +263,53 @@ class WarehouseGraph:
 
 def build_default_warehouse_graph():
     """
-    Builds the standardized 3m x 3m yard test map:
-    - Area: 3.0m x 3.0m
-    - Core Grid: 2.0m x 2.0m with 1.0m segments between all intersections!
-    - Kho A: (0.5m, 2.5m) [Top-Left]
-    - Kho B: (2.5m, 2.5m) [Top-Right]
-    - Kho C: (2.5m, 0.5m) [Bottom-Right]
-    - Kho D / Base: (0.5m, 0.5m) [Bottom-Left]
+    Builds the asymmetric 4-point warehouse graph on a 3.0m x 3.0m yard
+    so every edge has a distinct physical length and A* shortest-path choices
+    are immediately obvious:
+      - Điểm A: (0.55m, 2.20m)
+      - Điểm B: (1.70m, 2.55m)
+      - Điểm C: (2.55m, 1.05m)
+      - Điểm D: (0.50m, 0.75m)
+    Exact Euclidean edge lengths:
+      - A <-> B : 1.20 m
+      - D <-> A : 1.45 m
+      - B <-> C : 1.72 m
+      - C <-> D : 2.07 m
+    Example A* shortest paths:
+      - A -> C: A -> B -> C (2.92 m) vs A -> D -> C (3.52 m)
+      - D -> B: D -> A -> B (2.65 m) vs D -> C -> B (3.79 m)
     """
     graph = WarehouseGraph(yard_width_m=3.0, yard_height_m=3.0)
 
-    # 1. Base & Intersections
-    graph.add_node("WP_BASE", "Trạm Sạc / Xuất Phát", 0.5, 0.5, None, "BASE", "Điểm xuất phát trạm sạc")
-    graph.add_node("WP_CENTER", "Ngã Tư Trung Tâm", 1.5, 1.5, None, "INTERSECTION", "Ngã tư trung tâm sân test (1.5m, 1.5m)")
-    graph.add_node("WP_WEST", "Ngã Ba Tây (Hành Lang Trái)", 0.5, 1.5, None, "INTERSECTION", "Ngã ba trục Tây cách Base 1.0m")
-    graph.add_node("WP_EAST", "Ngã Ba Đông (Hành Lang Phải)", 2.5, 1.5, None, "INTERSECTION", "Ngã ba trục Đông cách Kho C 1.0m")
-    graph.add_node("WP_NORTH", "Ngã Ba Bắc (Hành Lang Trên)", 1.5, 2.5, None, "INTERSECTION", "Ngã ba trục Bắc nối Kho A và B")
-    graph.add_node("WP_SOUTH", "Ngã Ba Nam (Hành Lang Dưới)", 1.5, 0.5, None, "INTERSECTION", "Ngã ba trục Nam nối Kho D và C")
+    # 1. Main 4 staggered warehouse points: A, B, C, D
+    coords = {
+        "A": (0.55, 2.20, "Kho A"),
+        "B": (1.70, 2.55, "Kho B"),
+        "C": (2.55, 1.05, "Kho C"),
+        "D": (0.50, 0.75, "Kho D"),
+    }
 
-    # 2. Warehouses A, B, C, D Main Waypoints
-    graph.add_node("WP_KHO_A", "Kho A - Linh Kiện", 0.5, 2.5, "A", "RACK_PICKUP", "Vị trí gắp Kho A (0.5m, 2.5m)")
-    graph.add_node("WP_KHO_B", "Kho B - Cơ Khí", 2.5, 2.5, "B", "RACK_PICKUP", "Vị trí gắp Kho B (2.5m, 2.5m)")
-    graph.add_node("WP_KHO_C", "Kho C - Cảm Biến", 2.5, 0.5, "C", "RACK_PICKUP", "Vị trí gắp Kho C (2.5m, 0.5m)")
-    graph.add_node("WP_KHO_D", "Kho D - Thành Phẩm", 0.5, 0.5, "D", "RACK_PICKUP", "Vị trí gắp Kho D (0.5m, 0.5m)")
+    graph.add_node("WP_KHO_A", "Điểm A", coords["A"][0], coords["A"][1], "A", "RACK_PICKUP", "Điểm kho A")
+    graph.add_node("WP_KHO_B", "Điểm B", coords["B"][0], coords["B"][1], "B", "RACK_PICKUP", "Điểm kho B")
+    graph.add_node("WP_KHO_C", "Điểm C", coords["C"][0], coords["C"][1], "C", "RACK_PICKUP", "Điểm kho C")
+    graph.add_node("WP_KHO_D", "Điểm D", coords["D"][0], coords["D"][1], "D", "RACK_PICKUP", "Điểm kho D")
 
-    # 3. Rack Aliases for DB Compatibility (WP_RACK_A1..A3, etc.)
-    # Primary racks at the warehouse coordinates:
-    graph.add_node("WP_RACK_A1", "Kệ Hàng A1", 0.5, 2.5, "A", "RACK_PICKUP", "Kệ chính Kho A")
-    graph.add_node("WP_RACK_A2", "Kệ Hàng A2", 0.7, 2.7, "A", "RACK_PICKUP", "Kệ phụ A2")
-    graph.add_node("WP_RACK_A3", "Kệ Hàng A3", 0.3, 2.7, "A", "RACK_PICKUP", "Kệ phụ A3")
-
-    graph.add_node("WP_RACK_B1", "Kệ Hàng B1", 2.5, 2.5, "B", "RACK_PICKUP", "Kệ chính Kho B")
-    graph.add_node("WP_RACK_B2", "Kệ Hàng B2", 2.7, 2.7, "B", "RACK_PICKUP", "Kệ phụ B2")
-    graph.add_node("WP_RACK_B3", "Kệ Hàng B3", 2.3, 2.7, "B", "RACK_PICKUP", "Kệ phụ B3")
-
-    graph.add_node("WP_RACK_C1", "Kệ Hàng C1", 2.5, 0.5, "C", "RACK_PICKUP", "Kệ chính Kho C")
-    graph.add_node("WP_RACK_C2", "Kệ Hàng C2", 2.7, 0.3, "C", "RACK_PICKUP", "Kệ phụ C2")
-    graph.add_node("WP_RACK_C3", "Kệ Hàng C3", 2.3, 0.3, "C", "RACK_PICKUP", "Kệ phụ C3")
-
-    graph.add_node("WP_RACK_D1", "Kệ Hàng D1", 0.5, 0.5, "D", "RACK_PICKUP", "Kệ chính Kho D")
-    graph.add_node("WP_RACK_D2", "Kệ Hàng D2", 0.7, 0.3, "D", "RACK_PICKUP", "Kệ phụ D2")
-    graph.add_node("WP_RACK_D3", "Kệ Hàng D3", 0.3, 0.3, "D", "RACK_PICKUP", "Kệ phụ D3")
-
-    # Connect sub-racks to their warehouse centers
-    for wh, cx, cy in [("A", 0.5, 2.5), ("B", 2.5, 2.5), ("C", 2.5, 0.5), ("D", 0.5, 0.5)]:
-        graph.add_edge(f"WP_KHO_{wh}", f"WP_RACK_{wh}1", 0.0)
-        graph.add_edge(f"WP_KHO_{wh}", f"WP_RACK_{wh}2")
-        graph.add_edge(f"WP_KHO_{wh}", f"WP_RACK_{wh}3")
-
-    # ==========================================
-    # 4. CONNECT CORE 1-METER EDGES
-    # ==========================================
-    # Trục Tây (Dọc trái): Base (0.5, 0.5) <-> West (0.5, 1.5) <-> Kho A (0.5, 2.5) [Mỗi chặng 1.0m]
-    graph.add_edge("WP_BASE", "WP_WEST", 1.0)
-    graph.add_edge("WP_WEST", "WP_KHO_A", 1.0)
-
-    # Trục Bắc (Ngang trên): Kho A (0.5, 2.5) <-> North (1.5, 2.5) <-> Kho B (2.5, 2.5) [Mỗi chặng 1.0m]
-    graph.add_edge("WP_KHO_A", "WP_NORTH", 1.0)
-    graph.add_edge("WP_NORTH", "WP_KHO_B", 1.0)
-
-    # Trục Đông (Dọc phải): Kho B (2.5, 2.5) <-> East (2.5, 1.5) <-> Kho C (2.5, 0.5) [Mỗi chặng 1.0m]
-    graph.add_edge("WP_KHO_B", "WP_EAST", 1.0)
-    graph.add_edge("WP_EAST", "WP_KHO_C", 1.0)
-
-    # Trục Nam (Ngang dưới): Kho C (2.5, 0.5) <-> South (1.5, 0.5) <-> Base/Kho D (0.5, 0.5) [Mỗi chặng 1.0m]
-    graph.add_edge("WP_KHO_C", "WP_SOUTH", 1.0)
-    graph.add_edge("WP_SOUTH", "WP_BASE", 1.0)
-
-    # Ngã tư Trung Tâm (Dấu cộng cắt ngang):
-    # Center (1.5, 1.5) nối 4 phía: West, North, East, South [Mỗi chặng 1.0m]
-    graph.add_edge("WP_WEST", "WP_CENTER", 1.0)
-    graph.add_edge("WP_CENTER", "WP_EAST", 1.0)
-    graph.add_edge("WP_SOUTH", "WP_CENTER", 1.0)
-    graph.add_edge("WP_CENTER", "WP_NORTH", 1.0)
-
-    # Link WP_KHO_D directly with WP_BASE (they share base position)
+    # Base alias at Điểm D for compatibility
+    graph.add_node("WP_BASE", "Điểm D", coords["D"][0], coords["D"][1], "D", "BASE", "Vị trí xuất phát tại Điểm D")
     graph.add_edge("WP_BASE", "WP_KHO_D", 0.0)
+
+    # 2. Rack aliases at their warehouse coordinates for DB compatibility
+    for wh, (cx, cy, label) in coords.items():
+        for idx in (1, 2, 3):
+            rack_id = f"WP_RACK_{wh}{idx}"
+            graph.add_node(rack_id, f"Kệ {wh}{idx}", cx, cy, wh, "RACK_PICKUP", f"Kệ {wh}{idx} tại {label}")
+            graph.add_edge(f"WP_KHO_{wh}", rack_id, 0.0)
+
+    # 3. Connect 4 asymmetric loop edges (auto-computed exact Euclidean lengths)
+    graph.add_edge("WP_KHO_A", "WP_KHO_B")  # 1.20 m
+    graph.add_edge("WP_KHO_B", "WP_KHO_C")  # 1.72 m
+    graph.add_edge("WP_KHO_C", "WP_KHO_D")  # 2.07 m
+    graph.add_edge("WP_KHO_D", "WP_KHO_A")  # 1.45 m
 
     return graph
 

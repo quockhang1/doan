@@ -81,7 +81,21 @@ def init_db():
         )
     """)
 
-    # 5. Table Missions (Phase 3)
+    # 5. Table Robot Activity & Movement Logs (always records robot trips & events)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS robot_activity_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp TEXT NOT NULL,
+            warehouse_code TEXT DEFAULT '-',
+            item_code TEXT DEFAULT 'AGV',
+            item_name TEXT NOT NULL,
+            action_type TEXT NOT NULL,
+            quantity_changed INTEGER DEFAULT 0,
+            note TEXT
+        )
+    """)
+
+    # 6. Table Missions (Phase 3)
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS missions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -143,9 +157,21 @@ def seed_initial_data():
     conn.close()
 
 def delete_item(item_id):
-    """Deletes an item and its associated logs and missions."""
+    """Deletes an item, logging the deletion first so history stays visible."""
     conn = get_db_connection()
     cursor = conn.cursor()
+    row = cursor.execute("""
+        SELECT i.code, i.name, i.quantity, w.code as wh_code
+        FROM items i
+        JOIN racks r ON i.rack_id = r.id
+        JOIN warehouses w ON r.warehouse_id = w.id
+        WHERE i.id = ?
+    """, (item_id,)).fetchone()
+    if row:
+        cursor.execute("""
+            INSERT INTO robot_activity_logs (timestamp, warehouse_code, item_code, item_name, action_type, quantity_changed, note)
+            VALUES (?, ?, ?, ?, 'XÓA SP', ?, 'Đã xóa sản phẩm khỏi kho')
+        """, (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), row["wh_code"], row["code"], row["name"], -int(row["quantity"] or 0)))
     cursor.execute("DELETE FROM items WHERE id = ?", (item_id,))
     cursor.execute("DELETE FROM inventory_logs WHERE item_id = ?", (item_id,))
     cursor.execute("DELETE FROM missions WHERE item_id = ?", (item_id,))
@@ -159,7 +185,26 @@ def clear_dummy_data():
     cursor = conn.cursor()
     cursor.execute("DELETE FROM items")
     cursor.execute("DELETE FROM inventory_logs")
+    cursor.execute("DELETE FROM robot_activity_logs")
     cursor.execute("DELETE FROM missions")
+    conn.commit()
+    conn.close()
+    return True
+
+
+def log_robot_movement(from_code, to_code, action_type="DI CHUYỂN", distance_m=0.0, note="", route_summary=None):
+    """Ghi nhật ký mỗi lần xe robot di chuyển giữa các điểm kho A, B, C, D."""
+    init_db()
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    route_text = route_summary or f"{from_code} ➔ {to_code}"
+    dist_note = f"Quãng đường {round(float(distance_m), 2)}m" if distance_m else ""
+    full_note = f"{dist_note} — {note}".strip(" —") if note else (dist_note or "Di chuyển trên bản đồ")
+    cursor.execute("""
+        INSERT INTO robot_activity_logs (timestamp, warehouse_code, item_code, item_name, action_type, quantity_changed, note)
+        VALUES (?, ?, 'AGV', ?, ?, 0, ?)
+    """, (ts, route_text, f"Xe di chuyển: {route_text}", action_type, full_note))
     conn.commit()
     conn.close()
     return True
@@ -299,14 +344,23 @@ def log_pickup_action(item_id, qty=1, note="Lấy hàng thành công bởi Robot
     conn.close()
     return True
 
-def get_inventory_logs(limit=50):
+def get_inventory_logs(limit=60):
+    init_db()
     conn = get_db_connection()
     query = """
-        SELECT l.*, i.name as item_name, i.code as item_code, w.code as warehouse_code, w.name as warehouse_name
-        FROM inventory_logs l
-        JOIN items i ON l.item_id = i.id
-        JOIN warehouses w ON l.warehouse_id = w.id
-        ORDER BY l.id DESC LIMIT ?
+        SELECT timestamp, warehouse_code, item_code, item_name, action_type, quantity_changed, note
+        FROM (
+            SELECT l.timestamp as timestamp, w.code as warehouse_code, i.code as item_code,
+                   i.name as item_name, l.action_type as action_type, l.quantity_changed as quantity_changed, l.note as note
+            FROM inventory_logs l
+            JOIN items i ON l.item_id = i.id
+            JOIN warehouses w ON l.warehouse_id = w.id
+            UNION ALL
+            SELECT r.timestamp as timestamp, r.warehouse_code as warehouse_code, r.item_code as item_code,
+                   r.item_name as item_name, r.action_type as action_type, r.quantity_changed as quantity_changed, r.note as note
+            FROM robot_activity_logs r
+        )
+        ORDER BY timestamp DESC LIMIT ?
     """
     rows = conn.execute(query, (limit,)).fetchall()
     conn.close()

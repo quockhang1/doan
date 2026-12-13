@@ -158,7 +158,9 @@ class MultiAgentBus:
 
         def _run_patrol_async():
             from backend.mission_manager import mission_manager
-            from backend.database import get_all_items
+            from backend.database import get_all_items, log_robot_movement
+
+            log_robot_movement("D", "A ➔ B ➔ C ➔ D", action_type="TUẦN TRA", note="Tuần tra tự động 4 điểm kho A, B, C, D", route_summary="D ➔ A ➔ B ➔ C ➔ D")
 
             stations = [
                 {"code": "A", "wp": "WP_KHO_A", "name": "Kho A (Linh Kiện Bo Mạch)", "rack": "RACK-A1"},
@@ -178,19 +180,54 @@ class MultiAgentBus:
                     self.patrol_state["current_station"] = st["code"]
                     self.patrol_state["progress_percent"] = int(((idx) / len(stations)) * 80) + 10
 
-                # 1. Báo Agent di chuyển
+                # 1. Báo Agent di chuyển & chạy mượt trên bản đồ 2D
                 self.publish(
                     "PathfindingAgent", "SafetyAgent", "PATROL_NAVIGATING",
                     f"Robot đang tuần tra đến {st['name']} ({st['wp']})."
                 )
 
-                # Giả lập hoặc điều động xe chạy
+                from robot.kinematics import kinematics_engine
+                with mission_manager.lock:
+                    start_wp = mission_manager.robot_telemetry.get("current_node_id") or "WP_KHO_D"
+                    cur_x = float(mission_manager.robot_telemetry.get("x", 0.5))
+                    cur_y = float(mission_manager.robot_telemetry.get("y", 0.5))
+                    mission_manager.robot_telemetry["status"] = "PATROLLING"
+                    mission_manager.robot_telemetry["current_action_desc"] = f"Đang di chuyển tới {st['name']}..."
+
+                if start_wp not in mission_manager.graph.nodes:
+                    start_wp = "WP_KHO_D"
+
+                leg = mission_manager.graph.a_star_search(start_wp, st["wp"], blocked_nodes=mission_manager.blocked_nodes_set)
+                coords = leg.get("path_coords", []) if leg.get("success") else []
+                if not coords and st["wp"] in mission_manager.graph.nodes:
+                    nd = mission_manager.graph.nodes[st["wp"]]
+                    coords = [{"node_id": st["wp"], "x": nd.x, "y": nd.y}]
+                with mission_manager.lock:
+                    mission_manager.robot_telemetry["active_route_coords"] = coords
+
+                for wp in coords:
+                    tx, ty = float(wp["x"]), float(wp["y"])
+                    if abs(tx - cur_x) > 1e-3 or abs(ty - cur_y) > 1e-3:
+                        hdg = round(kinematics_engine.calculate_heading_deg(cur_x, cur_y, tx, ty), 1)
+                        steps = 10
+                        for s_i in range(1, steps + 1):
+                            frac = s_i / steps
+                            with mission_manager.lock:
+                                mission_manager.robot_telemetry["heading_angle"] = hdg
+                                mission_manager.robot_telemetry["x"] = round(cur_x + (tx - cur_x) * frac, 2)
+                                mission_manager.robot_telemetry["y"] = round(cur_y + (ty - cur_y) * frac, 2)
+                            time.sleep(0.12)
+                        cur_x, cur_y = tx, ty
+
                 with mission_manager.lock:
                     mission_manager.robot_telemetry["current_node_id"] = st["wp"]
-                    mission_manager.robot_telemetry["current_action_desc"] = f"Đang tuần tra tại {st['name']}..."
-                    mission_manager.robot_telemetry["status"] = "PATROLLING"
+                    if st["wp"] in mission_manager.graph.nodes:
+                        nd = mission_manager.graph.nodes[st["wp"]]
+                        mission_manager.robot_telemetry["x"] = nd.x
+                        mission_manager.robot_telemetry["y"] = nd.y
+                    mission_manager.robot_telemetry["current_action_desc"] = f"Đang kiểm kê tại {st['name']}..."
 
-                time.sleep(2.0)  # Thời gian di chuyển giữa các trạm
+                time.sleep(0.6)
 
                 # 2. Agent Thị Giác quét kệ và kiểm đếm
                 wh_items = [it for it in items_cache if it.get("warehouse_code") == st["code"]]
@@ -228,8 +265,10 @@ class MultiAgentBus:
                 self.patrol_state["finished_at"] = datetime.now().strftime("%H:%M:%S")
 
             with mission_manager.lock:
-                mission_manager.robot_telemetry["current_node_id"] = "WP_BASE"
-                mission_manager.robot_telemetry["current_action_desc"] = "Tuần tra hoàn tất - Robot đã trở về Trạm Sạc Base."
+                mission_manager.robot_telemetry["current_node_id"] = "WP_KHO_D"
+                mission_manager.robot_telemetry["x"] = 0.50
+                mission_manager.robot_telemetry["y"] = 0.75
+                mission_manager.robot_telemetry["current_action_desc"] = "Tuần tra hoàn tất - Robot đã trở về Điểm D."
                 mission_manager.robot_telemetry["status"] = "IDLE"
 
             self.publish(

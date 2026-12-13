@@ -18,7 +18,8 @@ from backend.database import (
     update_mission_status_in_db,
     get_active_mission_from_db,
     get_all_missions_from_db,
-    log_pickup_action
+    log_pickup_action,
+    log_robot_movement
 )
 from backend.pathfinding import build_default_warehouse_graph
 from robot.localizer import safety_monitor
@@ -33,9 +34,9 @@ class MissionManager:
         self.blocked_nodes_set = set()
         self.lock = threading.Lock()
         self.robot_telemetry = {
-            "x": 0.5,
-            "y": 0.5,
-            "current_node_id": "WP_BASE",
+            "x": 0.50,
+            "y": 0.75,
+            "current_node_id": "WP_KHO_D",
             "target_node_id": None,
             "status": "IDLE",
             "heading_angle": 0.0,
@@ -43,7 +44,8 @@ class MissionManager:
             "progress_percent": 0,
             "ai_verification": None,
             "arm_angles": arm_driver.get_status()["angles"],
-            "current_action_desc": "Sẵn sàng (IDLE)",
+            "current_action_desc": "Sẵn sàng",
+            "active_route_coords": [],
             "qr_camera_status": "CHỜ GẮN CAMERA (Chạy Odometry Quán Tính)"
         }
         self.worker_thread = None
@@ -87,6 +89,22 @@ class MissionManager:
                 start_wp=start_wp,
                 goal_wp=goal_wp,
                 route_data=route_res["path_coords"]
+            )
+
+            self.robot_telemetry["active_route_coords"] = route_res["path_coords"]
+            # Ghi lịch sử di chuyển lấy hàng
+            def _ltr(nid):
+                u = str(nid or "").upper()
+                for c in ("A", "B", "C", "D"):
+                    if f"_{c}" in u or f"RACK_{c}" in u:
+                        return c
+                return "D"
+            log_robot_movement(
+                _ltr(start_wp),
+                _ltr(goal_wp),
+                action_type="LẤY HÀNG",
+                distance_m=route_res.get("total_distance_m", 0.0),
+                note=f"Nhiệm vụ {mission_code}"
             )
 
             self.stop_requested = False

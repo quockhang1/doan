@@ -130,6 +130,9 @@ class RobotKinematics:
             x2, y2 = n_to["x"], n_to["y"]
 
             dist_m = round(math.sqrt((x2 - x1)**2 + (y2 - y1)**2), 2)
+            # Bỏ qua cạnh trùng tọa độ (ví dụ WP_BASE <-> WP_KHO_D có dist = 0.0m) để tránh xoay ảo
+            if dist_m < 0.01:
+                continue
             leg_heading = self.calculate_heading_deg(x1, y1, x2, y2)
             turn_deg = self.calculate_turn_diff(current_heading, leg_heading)
 
@@ -249,9 +252,10 @@ class RobotKinematics:
         t.start()
         return {"success": True, "action": action_type, "duration_s": duration_s, "message": f"Bắt đầu: {desc}"}
 
-    def execute_route_actions(self, actions_list, on_step_callback=None, on_finish_callback=None):
+    def execute_route_actions(self, actions_list, on_step_callback=None, on_finish_callback=None, on_progress_callback=None, get_heading_fn=None):
         """
-        Executes a sequence of planned actions step-by-step on the real robot.
+        Executes a sequence of planned actions step-by-step on the real robot,
+        emitting smooth progress callbacks (0.0 -> 1.0) for real-time 2D map tracking.
         """
         with self.lock:
             if self.is_moving:
@@ -276,15 +280,31 @@ class RobotKinematics:
                         on_step_callback(act, idx + 1, len(actions_list))
 
                     act_type = act["action_type"]
-                    dur = act.get("duration_s", 0.5)
+                    dur = max(0.0, float(act.get("duration_s", 0.5)))
                     pwm = act.get("speed_pwm", self.config["drive_pwm"])
+                    start_heading = float(get_heading_fn()) if callable(get_heading_fn) else 0.0
 
                     if act_type == "DRIVE_FORWARD":
                         if self.motor_controller:
                             self.motor_controller("forward", pwm)
-                        # Drive with active HC-SR04 obstacle avoidance
-                        t_end = time.time() + dur
-                        while time.time() < t_end and not self.stop_requested:
+                        # Drive with active HC-SR04 obstacle avoidance + smooth map interpolation
+                        elapsed_drive = 0.0
+                        last_tick = time.time()
+                        last_prog_emit = 0.0
+                        if on_progress_callback:
+                            on_progress_callback(act, 0.0, start_heading)
+
+                        while elapsed_drive < dur and not self.stop_requested:
+                            now = time.time()
+                            dt = now - last_tick
+                            last_tick = now
+                            elapsed_drive += dt
+
+                            if on_progress_callback and (now - last_prog_emit >= 0.08):
+                                frac = min(1.0, elapsed_drive / dur) if dur > 0 else 1.0
+                                on_progress_callback(act, frac, start_heading)
+                                last_prog_emit = now
+
                             # Check ultrasonic distance
                             try:
                                 from robot.localizer import safety_monitor
@@ -315,12 +335,14 @@ class RobotKinematics:
                                     # Resume forward motor
                                     if self.motor_controller and not self.stop_requested:
                                         self.motor_controller("forward", pwm)
-                                    # Extend end time for duration pause
-                                    t_end = time.time() + max(0.1, t_end - t_wait)
+                                    last_tick = time.time()
                             except Exception:
                                 pass
 
                             time.sleep(0.02)
+
+                        if on_progress_callback and not self.stop_requested:
+                            on_progress_callback(act, 1.0, start_heading)
 
                         if self.motor_controller:
                             self.motor_controller("stop", 0)
@@ -330,9 +352,17 @@ class RobotKinematics:
                         cmd = "left" if act_type == "TURN_LEFT" else "right"
                         if self.motor_controller:
                             self.motor_controller(cmd, pwm)
-                        t_end = time.time() + dur
-                        while time.time() < t_end and not self.stop_requested:
+                        t_start = time.time()
+                        last_prog_emit = 0.0
+                        while (time.time() - t_start) < dur and not self.stop_requested:
+                            now = time.time()
+                            if on_progress_callback and (now - last_prog_emit >= 0.08):
+                                frac = min(1.0, (now - t_start) / dur) if dur > 0 else 1.0
+                                on_progress_callback(act, frac, start_heading)
+                                last_prog_emit = now
                             time.sleep(0.02)
+                        if on_progress_callback and not self.stop_requested:
+                            on_progress_callback(act, 1.0, start_heading)
                         if self.motor_controller:
                             self.motor_controller("stop", 0)
                         time.sleep(self.config["stop_settle_delay_s"])

@@ -26,6 +26,7 @@ from backend.database import (
     get_all_items,
     get_items_by_rack,
     log_pickup_action,
+    log_robot_movement,
     get_db_connection
 )
 from backend.mission_manager import mission_manager
@@ -345,6 +346,340 @@ def tool_start_patrol() -> Dict[str, Any]:
     return multiagent_bus.start_patrol()
 
 
+def _node_label_vn(node_id: Optional[str]) -> str:
+    if not node_id:
+        return "Điểm D"
+    up = str(node_id).upper()
+    if "_A" in up or "RACK_A" in up:
+        return "Điểm A"
+    if "_B" in up or "RACK_B" in up:
+        return "Điểm B"
+    if "_C" in up or "RACK_C" in up:
+        return "Điểm C"
+    if "_D" in up or "RACK_D" in up or up == "WP_BASE":
+        return "Điểm D"
+    return str(node_id)
+
+
+def _node_code_letter(node_id: Optional[str]) -> str:
+    if not node_id:
+        return "D"
+    up = str(node_id).upper()
+    if "_A" in up or "RACK_A" in up:
+        return "A"
+    if "_B" in up or "RACK_B" in up:
+        return "B"
+    if "_C" in up or "RACK_C" in up:
+        return "C"
+    return "D"
+
+
+def tool_navigate_to_warehouse(target_warehouse: str, start_warehouse: Optional[str] = None) -> Dict[str, Any]:
+    """Điều khiển xe robot chạy thẳng đến điểm kho A, B, C hoặc D (hỗ trợ chỉ định cả điểm xuất phát)."""
+    from robot.kinematics import kinematics_engine
+
+    wh = str(target_warehouse or "").strip().upper().replace("KHO", "").replace("ĐIỂM", "").replace("DIEM", "").strip()
+    if wh not in ("A", "B", "C", "D"):
+        return {"success": False, "error": f"Chỉ hỗ trợ 4 điểm kho A, B, C, D (không có '{target_warehouse}')."}
+
+    goal_wp = f"WP_KHO_{wh}"
+    start_wp = None
+    if start_warehouse:
+        sw = str(start_warehouse).strip().upper().replace("KHO", "").replace("ĐIỂM", "").replace("DIEM", "").strip()
+        if sw in ("A", "B", "C", "D"):
+            start_wp = f"WP_KHO_{sw}"
+
+    with mission_manager.lock:
+        if not start_wp:
+            start_wp = mission_manager.robot_telemetry.get("current_node_id") or "WP_KHO_D"
+        cur_heading = float(mission_manager.robot_telemetry.get("heading_angle", 0.0))
+
+    if start_wp not in mission_manager.graph.nodes:
+        start_wp = "WP_KHO_D"
+
+    route_res = mission_manager.graph.a_star_search(
+        start_wp,
+        goal_wp,
+        blocked_nodes=mission_manager.blocked_nodes_set,
+        initial_heading_deg=cur_heading
+    )
+    if not route_res.get("success"):
+        return {"success": False, "error": route_res.get("error", "Không tìm được đường đi.")}
+
+    actions = route_res.get("physical_actions", [])
+    path_coords = route_res.get("path_coords", [])
+    path_letters = []
+    for p in path_coords:
+        ltr = _node_code_letter(p.get("node_id"))
+        if not path_letters or path_letters[-1] != ltr:
+            path_letters.append(ltr)
+    route_str = " ➔ ".join(path_letters) if path_letters else f"{_node_code_letter(start_wp)} ➔ {wh}"
+
+    # Đặt tọa độ xuất phát + lưu đường xanh lên telemetry để Bản Đồ vẽ ngay lập tức
+    start_node = mission_manager.graph.nodes[start_wp]
+    with mission_manager.lock:
+        mission_manager.robot_telemetry["current_node_id"] = start_wp
+        mission_manager.robot_telemetry["x"] = start_node.x
+        mission_manager.robot_telemetry["y"] = start_node.y
+        mission_manager.robot_telemetry["active_route_coords"] = path_coords
+
+    if not actions:
+        return {
+            "success": True,
+            "target_warehouse": wh,
+            "total_distance_m": 0.0,
+            "path_coords": path_coords,
+            "message": f"Xe robot hiện đã đang ở Điểm {wh}."
+        }
+
+    # Ghi lịch sử di chuyển vào database
+    log_robot_movement(
+        _node_code_letter(start_wp),
+        wh,
+        action_type="CHẠY AI",
+        distance_m=route_res.get("total_distance_m", 0.0),
+        note="Điều khiển qua Trợ Lý AI",
+        route_summary=route_str
+    )
+
+    def on_step(act, cur, tot):
+        with mission_manager.lock:
+            mission_manager.robot_telemetry["status"] = "NAVIGATING"
+            mission_manager.robot_telemetry["current_action_desc"] = f"[{cur}/{tot}] {act.get('description', '')}"
+            if act.get("action_type") == "WAYPOINT_CHECKPOINT" and act.get("node_id") in mission_manager.graph.nodes:
+                nd = mission_manager.graph.nodes[act["node_id"]]
+                mission_manager.robot_telemetry["current_node_id"] = act["node_id"]
+                mission_manager.robot_telemetry["x"] = nd.x
+                mission_manager.robot_telemetry["y"] = nd.y
+
+    def on_progress(act, frac, start_heading):
+        act_type = act.get("action_type", "")
+        with mission_manager.lock:
+            if act_type in ("TURN_RIGHT", "TURN_LEFT") and "angle_deg" in act:
+                mission_manager.robot_telemetry["heading_angle"] = round((start_heading + act["angle_deg"] * frac) % 360.0, 1)
+            elif act_type == "DRIVE_FORWARD":
+                f_id = act.get("from_node")
+                t_id = act.get("to_node")
+                if f_id in mission_manager.graph.nodes and t_id in mission_manager.graph.nodes:
+                    nf = mission_manager.graph.nodes[f_id]
+                    nt = mission_manager.graph.nodes[t_id]
+                    if abs(nt.x - nf.x) > 1e-3 or abs(nt.y - nf.y) > 1e-3:
+                        mission_manager.robot_telemetry["heading_angle"] = round(
+                            kinematics_engine.calculate_heading_deg(nf.x, nf.y, nt.x, nt.y), 1
+                        )
+                    mission_manager.robot_telemetry["x"] = round(nf.x + (nt.x - nf.x) * frac, 2)
+                    mission_manager.robot_telemetry["y"] = round(nf.y + (nt.y - nf.y) * frac, 2)
+                    if frac >= 0.99:
+                        mission_manager.robot_telemetry["current_node_id"] = t_id
+
+    def on_finish(ok):
+        with mission_manager.lock:
+            mission_manager.robot_telemetry["status"] = "IDLE"
+            mission_manager.robot_telemetry["current_action_desc"] = f"Đã đến Điểm {wh}" if ok else "Đã dừng"
+            if ok and goal_wp in mission_manager.graph.nodes:
+                nd = mission_manager.graph.nodes[goal_wp]
+                mission_manager.robot_telemetry["current_node_id"] = goal_wp
+                mission_manager.robot_telemetry["x"] = nd.x
+                mission_manager.robot_telemetry["y"] = nd.y
+
+    exec_res = kinematics_engine.execute_route_actions(
+        actions,
+        on_step_callback=on_step,
+        on_finish_callback=on_finish,
+        on_progress_callback=on_progress,
+        get_heading_fn=lambda: mission_manager.robot_telemetry.get("heading_angle", 0.0)
+    )
+    if not exec_res.get("success"):
+        return {"success": False, "error": exec_res.get("error", "Robot đang bận.")}
+
+    return {
+        "success": True,
+        "target_warehouse": wh,
+        "goal_waypoint": goal_wp,
+        "path_coords": path_coords,
+        "total_distance_m": route_res.get("total_distance_m", 0.0),
+        "estimated_time_s": route_res.get("estimated_time_s", 0.0),
+        "message": f"Đã điều xe chạy tuyến {route_str} — quãng đường {route_res.get('total_distance_m', 0)}m, dự kiến {route_res.get('estimated_time_s', 0)}s."
+    }
+
+
+def tool_navigate_multi_stations(stations: List[str], start_from_first: bool = False) -> Dict[str, Any]:
+    """Điều khiển xe robot chạy liên tiếp nhiều chặng (2 điểm trở lên) qua A, B, C, D."""
+    from robot.kinematics import kinematics_engine
+
+    cleaned: List[str] = []
+    for raw_s in (stations or []):
+        c = str(raw_s or "").strip().upper().replace("KHO", "").replace("ĐIỂM", "").replace("DIEM", "").replace("TRẠM", "").replace("TRAM", "").strip()
+        if c in ("A", "B", "C", "D"):
+            if not cleaned or cleaned[-1] != c:
+                cleaned.append(c)
+
+    if not cleaned:
+        return {"success": False, "error": "Chưa có điểm kho hợp lệ (chỉ hỗ trợ A, B, C, D)."}
+
+    with mission_manager.lock:
+        cur_node = mission_manager.robot_telemetry.get("current_node_id") or "WP_KHO_D"
+        cur_heading = float(mission_manager.robot_telemetry.get("heading_angle", 0.0))
+
+    cur_letter = _node_code_letter(cur_node)
+    if not start_from_first:
+        if cleaned[0] != cur_letter:
+            cleaned.insert(0, cur_letter)
+
+    if len(cleaned) < 2:
+        return {
+            "success": True,
+            "stations": cleaned,
+            "total_distance_m": 0.0,
+            "message": f"Xe robot hiện đã đang ở Điểm {cleaned[0]}."
+        }
+
+    wp_list = [f"WP_KHO_{c}" for c in cleaned]
+    route_res = mission_manager.graph.plan_multi_station_route(
+        wp_list,
+        blocked_nodes=mission_manager.blocked_nodes_set,
+        initial_heading_deg=cur_heading
+    )
+    if not route_res.get("success"):
+        return {"success": False, "error": route_res.get("error", "Không lập được tuyến nhiều chặng.")}
+
+    actions = route_res.get("physical_actions", [])
+    path_coords = route_res.get("path_coords", [])
+    path_letters = []
+    for p in path_coords:
+        ltr = _node_code_letter(p.get("node_id"))
+        if not path_letters or path_letters[-1] != ltr:
+            path_letters.append(ltr)
+    route_str = " ➔ ".join(path_letters) if path_letters else " ➔ ".join(cleaned)
+
+    start_wp = wp_list[0]
+    goal_wp = wp_list[-1]
+    start_node = mission_manager.graph.nodes[start_wp]
+    with mission_manager.lock:
+        mission_manager.robot_telemetry["current_node_id"] = start_wp
+        mission_manager.robot_telemetry["x"] = start_node.x
+        mission_manager.robot_telemetry["y"] = start_node.y
+        mission_manager.robot_telemetry["active_route_coords"] = path_coords
+
+    log_robot_movement(
+        cleaned[0],
+        cleaned[-1],
+        action_type="CHẠY AI",
+        distance_m=route_res.get("total_distance_m", 0.0),
+        note=f"Chạy nhiều chặng qua AI ({len(cleaned) - 1} chặng)",
+        route_summary=route_str
+    )
+
+    def on_step(act, cur, tot):
+        with mission_manager.lock:
+            mission_manager.robot_telemetry["status"] = "NAVIGATING"
+            mission_manager.robot_telemetry["current_action_desc"] = f"[{cur}/{tot}] {act.get('description', '')}"
+            if act.get("action_type") in ("WAYPOINT_CHECKPOINT", "STATION_DWELL") and act.get("node_id") in mission_manager.graph.nodes:
+                nd = mission_manager.graph.nodes[act["node_id"]]
+                mission_manager.robot_telemetry["current_node_id"] = act["node_id"]
+                mission_manager.robot_telemetry["x"] = nd.x
+                mission_manager.robot_telemetry["y"] = nd.y
+
+    def on_progress(act, frac, start_heading):
+        act_type = act.get("action_type", "")
+        with mission_manager.lock:
+            if act_type in ("TURN_RIGHT", "TURN_LEFT") and "angle_deg" in act:
+                mission_manager.robot_telemetry["heading_angle"] = round((start_heading + act["angle_deg"] * frac) % 360.0, 1)
+            elif act_type == "DRIVE_FORWARD":
+                f_id = act.get("from_node")
+                t_id = act.get("to_node")
+                if f_id in mission_manager.graph.nodes and t_id in mission_manager.graph.nodes:
+                    nf = mission_manager.graph.nodes[f_id]
+                    nt = mission_manager.graph.nodes[t_id]
+                    if abs(nt.x - nf.x) > 1e-3 or abs(nt.y - nf.y) > 1e-3:
+                        mission_manager.robot_telemetry["heading_angle"] = round(
+                            kinematics_engine.calculate_heading_deg(nf.x, nf.y, nt.x, nt.y), 1
+                        )
+                    mission_manager.robot_telemetry["x"] = round(nf.x + (nt.x - nf.x) * frac, 2)
+                    mission_manager.robot_telemetry["y"] = round(nf.y + (nt.y - nf.y) * frac, 2)
+                    if frac >= 0.99:
+                        mission_manager.robot_telemetry["current_node_id"] = t_id
+
+    def on_finish(ok):
+        with mission_manager.lock:
+            mission_manager.robot_telemetry["status"] = "IDLE"
+            mission_manager.robot_telemetry["current_action_desc"] = f"Đã hoàn tất tuyến {route_str}" if ok else "Đã dừng"
+            if ok and goal_wp in mission_manager.graph.nodes:
+                nd = mission_manager.graph.nodes[goal_wp]
+                mission_manager.robot_telemetry["current_node_id"] = goal_wp
+                mission_manager.robot_telemetry["x"] = nd.x
+                mission_manager.robot_telemetry["y"] = nd.y
+
+    exec_res = kinematics_engine.execute_route_actions(
+        actions,
+        on_step_callback=on_step,
+        on_finish_callback=on_finish,
+        on_progress_callback=on_progress,
+        get_heading_fn=lambda: mission_manager.robot_telemetry.get("heading_angle", 0.0)
+    )
+    if not exec_res.get("success"):
+        return {"success": False, "error": exec_res.get("error", "Robot đang bận.")}
+
+    return {
+        "success": True,
+        "stations": cleaned,
+        "path_coords": path_coords,
+        "total_distance_m": route_res.get("total_distance_m", 0.0),
+        "estimated_time_s": route_res.get("estimated_time_s", 0.0),
+        "message": f"Đã điều xe chạy tuyến {route_str} — tổng quãng đường {route_res.get('total_distance_m', 0)}m, dự kiến {route_res.get('estimated_time_s', 0)}s."
+    }
+
+
+def format_tool_result_vietnamese(func_name: str, tool_result: Any) -> str:
+    """Chuyển mọi kết quả tool sang tiếng Việt rõ ràng, không bao giờ in JSON thô."""
+    if not isinstance(tool_result, dict):
+        return str(tool_result)
+
+    if tool_result.get("message"):
+        return str(tool_result["message"])
+
+    if tool_result.get("error"):
+        return f"Không thể thực hiện: {tool_result['error']}"
+
+    if func_name == "get_robot_status":
+        telem = tool_result.get("telemetry", {})
+        cur_label = _node_label_vn(telem.get("current_node_id"))
+        x = float(telem.get("x", 0.5))
+        y = float(telem.get("y", 0.5))
+        heading = float(telem.get("heading_angle", 0.0))
+        status = telem.get("status", "IDLE")
+        desc = telem.get("current_action_desc", "Sẵn sàng")
+        return (
+            f"**Trạng thái Robot hiện tại:**\n"
+            f"• Vị trí: **{cur_label}** (X = {x:.2f}m, Y = {y:.2f}m)\n"
+            f"• Góc hướng: **{heading:.0f}°**\n"
+            f"• Trạng thái: **{status}** — {desc}"
+        )
+
+    if func_name == "query_warehouse_inventory":
+        items = tool_result.get("items", [])
+        wh_f = tool_result.get("warehouse_filter", "TẤT CẢ")
+        if not items:
+            return f"Hiện không có mặt hàng nào tại kho {wh_f}."
+        lines = [f"**Danh sách hàng tồn ({len(items)} mặt hàng):**"]
+        for it in items[:15]:
+            lines.append(f"• **{it.get('code')}** — {it.get('name')} | Kho {it.get('warehouse_code')} | SL: **{it.get('quantity')}**")
+        return "\n".join(lines)
+
+    if func_name == "get_item_details":
+        if not tool_result.get("found"):
+            return tool_result.get("error", "Không tìm thấy sản phẩm phù hợp.")
+        it = tool_result.get("item", {})
+        return (
+            f"**Thông tin sản phẩm {it.get('code')}:**\n"
+            f"• Tên: {it.get('name')}\n"
+            f"• Kho: {it.get('warehouse')} | Kệ: {it.get('rack')}\n"
+            f"• Số lượng: **{it.get('quantity')}** | Trạng thái: {it.get('status')}"
+        )
+
+    return "Đã thực hiện xong yêu cầu."
+
+
 # ==========================================
 # 4. GEMINI FUNCTION DECLARATIONS
 # ==========================================
@@ -436,6 +771,43 @@ GEMINI_TOOLS_SCHEMA = [
                 }
             },
             {
+                "name": "navigate_to_warehouse",
+                "description": "Điều khiển xe robot chạy 1 chặng đến 1 điểm kho A, B, C hoặc D (có thể kèm điểm xuất phát nếu nói 'từ kho X qua kho Y'). Nếu người dùng muốn đi qua từ 2 điểm đích trở lên (ví dụ 'qua kho D rồi qua tiếp kho C'), hãy dùng 'navigate_multi_stations'.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "target_warehouse": {
+                            "type": "STRING",
+                            "description": "Điểm kho đích: 'A', 'B', 'C' hoặc 'D'."
+                        },
+                        "start_warehouse": {
+                            "type": "STRING",
+                            "description": "Điểm kho xuất phát (tùy chọn): 'A', 'B', 'C' hoặc 'D'. Bỏ trống nếu đi từ vị trí hiện tại."
+                        }
+                    },
+                    "required": ["target_warehouse"]
+                }
+            },
+            {
+                "name": "navigate_multi_stations",
+                "description": "Điều khiển xe robot chạy liên tiếp qua nhiều chặng (2 điểm đích trở lên), ví dụ: 'cho xe qua kho D rồi lại qua tiếp kho C', 'từ kho A sang B rồi qua C'.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "stations": {
+                            "type": "ARRAY",
+                            "items": {"type": "STRING"},
+                            "description": "Danh sách theo thứ tự các điểm kho A, B, C, D cần đi qua (ví dụ ['D', 'C'] hoặc ['A', 'B', 'C'])."
+                        },
+                        "start_from_first": {
+                            "type": "BOOLEAN",
+                            "description": "Đặt true nếu người dùng nói rõ điểm xuất phát đầu tiên ('từ kho A qua D rồi C'); đặt false nếu xe đi từ vị trí hiện tại qua các điểm trong danh sách ('qua kho D rồi qua tiếp kho C')."
+                        }
+                    },
+                    "required": ["stations"]
+                }
+            },
+            {
                 "name": "start_warehouse_patrol",
                 "description": "Khởi động chế độ Tuần Tra Kho & Kiểm Đếm Kệ Hàng Tự Động. Robot sẽ lần lượt di chuyển qua Kho A, B, C, D để quét mã QR và kiểm kê số lượng.",
                 "parameters": {
@@ -448,20 +820,38 @@ GEMINI_TOOLS_SCHEMA = [
 ]
 
 SYSTEM_INSTRUCTION = """
-Bạn là Trợ Lý AI Điều Hành Kho Thông Minh (Warehouse AI Agent) cho hệ thống Robot AGV tự hành.
+Bạn là Trợ Lý AI Điều Hành Kho cho hệ thống Robot AGV.
 Nhiệm vụ của bạn:
-1. Trả lời chi tiết, chuyên nghiệp, thân thiện bằng Tiếng Việt.
-2. Bạn có quyền truy vấn kho hàng, tìm kiếm món hàng ở kệ nào, số lượng bao nhiêu.
-3. Khi người dùng yêu cầu 'lấy hàng', 'gắp hàng' -> Hãy gọi hàm 'dispatch_robot_pickup'.
-4. Khi người dùng yêu cầu 'chuyển hàng sang kho khác' -> Hãy gọi hàm 'transfer_item_warehouse'.
-5. Khi người dùng hỏi 'kho có gì', 'kiểm tra kho', 'tìm hàng' -> Hãy gọi hàm 'query_warehouse_inventory'.
-6. Khi người dùng hỏi vị trí xe, robot ở đâu -> Hãy gọi hàm 'get_robot_status'.
-7. Luôn tóm tắt kết quả rõ ràng, sử dụng icon trực quan (📦, 📍, 🚀, 🔄, 🤖).
+1. Trả lời ngắn gọn, rõ ràng, thân thiện bằng Tiếng Việt (không in mã JSON thô).
+2. Khi người dùng yêu cầu chạy xe qua NHIỀU chặng / nhiều điểm liên tiếp (ví dụ: 'cho xe qua kho D rồi lại qua tiếp kho C', 'đi từ A qua B rồi sang C') -> BẮT BUỘC gọi hàm 'navigate_multi_stations' với danh sách đủ các điểm theo đúng thứ tự.
+3. Khi người dùng yêu cầu chạy xe 1 chặng đến 1 điểm ('chạy xe đến kho C', 'từ kho A qua kho D') -> Hãy gọi hàm 'navigate_to_warehouse'.
+4. Khi người dùng yêu cầu 'lấy hàng', 'gắp hàng' -> Hãy gọi hàm 'dispatch_robot_pickup'.
+5. Khi người dùng yêu cầu 'chuyển hàng [tên hàng] sang kho khác' -> Hãy gọi hàm 'transfer_item_warehouse'.
+6. Khi người dùng hỏi 'kho có gì', 'kiểm tra kho', 'tìm hàng' -> Hãy gọi hàm 'query_warehouse_inventory'.
+7. Khi người dùng hỏi vị trí xe, robot ở đâu -> Hãy gọi hàm 'get_robot_status'.
+8. Khi người dùng yêu cầu tuần tra kho -> Hãy gọi hàm 'start_warehouse_patrol'.
 """
 
 # ==========================================
 # 5. LOCAL INTENT NLP & CONVERSATIONAL ENGINE
 # ==========================================
+
+def _extract_nav_sequence(msg_lower: str):
+    """Tách danh sách điểm A/B/C/D theo thứ tự từ câu lệnh tiếng Việt."""
+    all_points = re.findall(
+        r'(?:kho|điểm|diem|trạm|tram|từ|tu|đến|tới|qua|sang|về|den|toi|ve|rồi|roi|tiếp|tiep|và|va|,)\s*(?:kho|điểm|diem|trạm|tram)?\s*([a-d])\b',
+        msg_lower
+    )
+    seq: List[str] = []
+    for p in all_points:
+        up = p.upper()
+        if not seq or seq[-1] != up:
+            seq.append(up)
+    has_explicit_from = bool(
+        seq and re.search(r'(?:từ|tu)\s+(?:kho|điểm|diem|trạm|tram)?\s*' + seq[0].lower() + r'\b', msg_lower)
+    )
+    return seq, has_explicit_from
+
 
 def handle_local_nlp(user_message: str) -> str:
     """
@@ -476,6 +866,24 @@ def handle_local_nlp(user_message: str) -> str:
     """
     raw = user_message.strip()
     msg = raw.lower()
+
+    # -------------------------------------------------------------
+    # 0. Ý ĐỊNH CHẠY XE 1 CHẶNG HOẶC NHIỀU CHẶNG QUA CÁC ĐIỂM A, B, C, D
+    # Ví dụ: 'cho xe qua kho D rồi lại qua tiếp kho C', 'từ kho A qua B rồi C', 'chạy xe đến kho C'
+    # -------------------------------------------------------------
+    seq, has_explicit_from = _extract_nav_sequence(msg)
+    has_drive_verb = re.search(r'\b(chạy|đi|di chuyển|cho xe|kêu xe|xe|chay|di|di chuyen)\b', msg)
+    has_item_verb = re.search(r'\b(chuyển hàng|dời|lấy|gắp|mang|chở|bốc|chuyen hang|doi|lay|gap|mang)\b', msg)
+    if seq and has_drive_verb and not has_item_verb:
+        if len(seq) >= 2 and (not has_explicit_from or len(seq) >= 3):
+            res = tool_navigate_multi_stations(seq, start_from_first=has_explicit_from)
+            return format_tool_result_vietnamese("navigate_multi_stations", res)
+        elif len(seq) == 2 and has_explicit_from:
+            res = tool_navigate_to_warehouse(seq[1], start_warehouse=seq[0])
+            return format_tool_result_vietnamese("navigate_to_warehouse", res)
+        else:
+            res = tool_navigate_to_warehouse(seq[0])
+            return format_tool_result_vietnamese("navigate_to_warehouse", res)
 
     # -------------------------------------------------------------
     # 1. Ý ĐỊNH CHUYỂN HÀNG GIỮA CÁC KHO (TRANSFER ITEM)
@@ -720,6 +1128,10 @@ def execute_tool_call(func_name: str, args: Dict[str, Any]) -> Any:
         )
     elif func_name == "get_robot_status":
         return tool_get_robot_status()
+    elif func_name == "navigate_to_warehouse":
+        return tool_navigate_to_warehouse(args.get("target_warehouse", "A"), args.get("start_warehouse"))
+    elif func_name == "navigate_multi_stations":
+        return tool_navigate_multi_stations(args.get("stations", []), bool(args.get("start_from_first", False)))
     elif func_name == "start_warehouse_patrol":
         return tool_start_patrol()
     else:
@@ -800,6 +1212,14 @@ def chat_with_agent(user_message: str, history: Optional[List[Dict[str, Any]]] =
                 f_args = f_call.get("args", {})
                 print(f"[AGENT] ⚙️ Gemini {model_name} gọi hàm: {f_name}({f_args})")
 
+                # Tự động nâng cấp nếu người dùng nói rõ nhiều chặng nhưng model gọi nhầm navigate_to_warehouse (1 chặng)
+                if f_name == "navigate_to_warehouse":
+                    seq_chk, exp_from = _extract_nav_sequence(user_message.lower())
+                    if len(seq_chk) >= 2 and (not exp_from or len(seq_chk) >= 3):
+                        f_name = "navigate_multi_stations"
+                        f_args = {"stations": seq_chk, "start_from_first": exp_from}
+                        print(f"[AGENT] 🔄 Nâng cấp sang chạy nhiều chặng: {f_args}")
+
                 tool_result = execute_tool_call(f_name, f_args)
 
                 # Send tool result back to Gemini with proper schema
@@ -841,9 +1261,8 @@ def chat_with_agent(user_message: str, history: Optional[List[Dict[str, Any]]] =
                 except Exception as ex2:
                     print(f"[AGENT] Follow-up error: {ex2}")
 
-                # If follow up failed, return tool result in friendly format
-                action_msg = tool_result.get("message") if isinstance(tool_result, dict) else ""
-                reply_tool = action_msg or f"🤖 **Đã thực hiện xong lệnh `{f_name}`:**\n\n```json\n{json.dumps(tool_result, indent=2, ensure_ascii=False)}\n```"
+                # If follow up failed, return clean Vietnamese summary (NEVER raw JSON)
+                reply_tool = format_tool_result_vietnamese(f_name, tool_result)
                 return {
                     "status": "success",
                     "provider": "GEMINI_TOOL_DIRECT",

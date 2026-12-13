@@ -57,10 +57,16 @@ class RobotCamera:
 
         self.last_frame_bytes = None
         self.last_frame_np = None
+        self.last_raw_np = None
+        self.last_ai_frame_bytes = None
+        self.last_detections = []
         self.last_detected_qr = None
         self.last_qr_time = 0
+        self.yolo_live_enabled = False
+        self.ai_stream_viewers = 0
         self.is_running = False
         self.thread = None
+        self.yolo_thread = None
 
         self._init_hardware()
 
@@ -134,12 +140,14 @@ class RobotCamera:
 
 
     def start(self):
-        """Starts background frame grabber thread."""
+        """Starts background frame grabber thread and on-demand YOLO worker thread."""
         if self.is_running:
             return
         self.is_running = True
         self.thread = threading.Thread(target=self._capture_loop, daemon=True)
         self.thread.start()
+        self.yolo_thread = threading.Thread(target=self._yolo_loop, daemon=True)
+        self.yolo_thread.start()
 
     def stop(self):
         """Stops camera and releases resources."""
@@ -201,6 +209,12 @@ class RobotCamera:
                         frame_bgr = frame_bgr[::-1, ::-1, :]
                 except Exception as e_flip:
                     pass
+
+            # Lưu bản raw sạch (chưa vẽ HUD) để YOLOv8 nhận diện chính xác nhất
+            raw_clean = frame_bgr.copy() if frame_bgr is not None else None
+            if raw_clean is not None:
+                with self.lock:
+                    self.last_raw_np = raw_clean
 
             # Run QR Code landmark detection if OpenCV available
             if HAS_CV2 and self.qr_detector is not None:
@@ -310,8 +324,106 @@ class RobotCamera:
         except (GeneratorExit, ConnectionResetError, BrokenPipeError):
             pass
 
+    def _yolo_loop(self):
+        """On-demand background YOLOv8 loop (runs only when Camera AI live scan is active)."""
+        from robot.yolo_detector import yolo_detector
+        while self.is_running:
+            active = self.yolo_live_enabled or (self.ai_stream_viewers > 0)
+            if not active:
+                time.sleep(0.25)
+                continue
+
+            t0 = time.time()
+            frame_copy = None
+            with self.lock:
+                if self.last_raw_np is not None:
+                    frame_copy = self.last_raw_np.copy()
+
+            if frame_copy is not None and HAS_CV2:
+                try:
+                    dets = yolo_detector.detect(frame_copy)
+                    annotated = yolo_detector.draw_detections(frame_copy, dets)
+                    ts_str = time.strftime("%H:%M:%S")
+                    hud = f"YOLOv8 [{len(dets)} vat the] {yolo_detector.last_inference_ms:.0f}ms | {ts_str}"
+                    cv2.putText(annotated, hud, (10, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (37, 99, 235), 2)
+                    ret, buf = cv2.imencode('.jpg', annotated, [cv2.IMWRITE_JPEG_QUALITY, 78])
+                    if ret:
+                        with self.lock:
+                            self.last_detections = dets
+                            self.last_ai_frame_bytes = buf.tobytes()
+                except Exception as e:
+                    print(f"[CAMERA YOLO] Inference error: {e}")
+
+            elapsed = time.time() - t0
+            time.sleep(max(0.05, 0.25 - elapsed))
+
+    def set_yolo_live(self, enabled: bool):
+        self.yolo_live_enabled = bool(enabled)
+
+    def scan_objects_now(self, conf_threshold=None):
+        """Runs YOLOv8 immediately on the latest camera frame and returns detections + annotated JPEG."""
+        from robot.yolo_detector import yolo_detector
+        if conf_threshold is not None:
+            yolo_detector.set_confidence(conf_threshold)
+
+        frame_copy = None
+        with self.lock:
+            if self.last_raw_np is not None:
+                frame_copy = self.last_raw_np.copy()
+            elif self.last_frame_np is not None:
+                frame_copy = self.last_frame_np.copy()
+
+        if frame_copy is None:
+            frame_copy = self._generate_simulated_frame()
+
+        dets = yolo_detector.detect(frame_copy, conf_threshold=conf_threshold)
+        if HAS_CV2:
+            annotated = yolo_detector.draw_detections(frame_copy, dets)
+            ts_str = time.strftime("%H:%M:%S")
+            cv2.putText(annotated, f"YOLOv8 [{len(dets)} vat the] {ts_str}", (10, 24),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.55, (37, 99, 235), 2)
+            ret, buf = cv2.imencode('.jpg', annotated, [cv2.IMWRITE_JPEG_QUALITY, 82])
+            if ret:
+                with self.lock:
+                    self.last_detections = dets
+                    self.last_ai_frame_bytes = buf.tobytes()
+
+        st = yolo_detector.get_status()
+        return {
+            "success": st["ready"],
+            "backend": st["backend"],
+            "inference_ms": st["last_inference_ms"],
+            "count": len(dets),
+            "detections": dets,
+            "summary": yolo_detector.summarize_vietnamese(dets),
+            "init_error": st["init_error"],
+        }
+
+    def get_ai_frame_bytes(self):
+        """Returns latest YOLO-annotated JPEG frame (or raw frame if none yet)."""
+        with self.lock:
+            if self.last_ai_frame_bytes:
+                return self.last_ai_frame_bytes
+        return self.get_frame_bytes()
+
+    def generate_ai_mjpeg_stream(self):
+        """Live MJPEG stream with real-time YOLOv8 bounding boxes."""
+        self.ai_stream_viewers += 1
+        try:
+            while self.is_running:
+                frame_bytes = self.get_ai_frame_bytes()
+                if frame_bytes:
+                    yield (b'--frame\r\n'
+                           b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
+                time.sleep(0.10)
+        except (GeneratorExit, ConnectionResetError, BrokenPipeError):
+            pass
+        finally:
+            self.ai_stream_viewers = max(0, self.ai_stream_viewers - 1)
+
     def get_status(self):
-        """Returns camera status, backend, and latest detected QR."""
+        """Returns camera status, backend, latest QR, and latest YOLO detections."""
+        from robot.yolo_detector import yolo_detector
         with self.lock:
             has_qr = (self.last_detected_qr is not None) and (time.time() - self.last_qr_time < 4.0)
             return {
@@ -319,7 +431,9 @@ class RobotCamera:
                 "is_running": self.is_running,
                 "resolution": f"{self.width}x{self.height}",
                 "detected_qr": self.last_detected_qr if has_qr else None,
-                "last_qr_time": self.last_qr_time if has_qr else 0
+                "last_qr_time": self.last_qr_time if has_qr else 0,
+                "yolo_live": self.yolo_live_enabled or (self.ai_stream_viewers > 0),
+                "yolo": yolo_detector.get_status(),
             }
 
 
