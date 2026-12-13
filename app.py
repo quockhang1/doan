@@ -143,8 +143,8 @@ def set_speed(left_value, right_value=None):
 
 def _trimmed_straight_speeds(speed):
     cfg = kinematics_engine.config if hasattr(kinematics_engine, "config") else {}
-    l_trim = float(cfg.get("left_motor_trim", 1.05))
-    r_trim = float(cfg.get("right_motor_trim", 0.78))
+    l_trim = float(cfg.get("left_motor_trim", 1.0))
+    r_trim = float(cfg.get("right_motor_trim", 0.84))
     return max(0.0, min(100.0, speed * l_trim)), max(0.0, min(100.0, speed * r_trim))
 
 def set_left(direction):
