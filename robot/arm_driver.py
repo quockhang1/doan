@@ -654,13 +654,17 @@ class RoboticArmDriver:
         Strict CH0 <-> CH1 isolation:
         - Immediately stops any motion on all OTHER joints.
         - Crucially: NEVER alters the angle of other joints and NEVER cuts their holding PWM!
-          If CH0 is active at its current angle, it stays RIGIDLY STILL while CH1 moves (and vice versa).
-          And CH2 (gripper) stays continuously holding its clamped object!
+        - If CH2 (gripper) is currently clamping a box, re-asserts its gentle clamp PWM whenever
+          CH0 or CH1 moves so the gripper never loosens while lifting/extending the arm!
         """
         for other in self.JOINT_ORDER:
             if other != active_name:
                 self.active_jogs[other]["direction"] = 0
                 self.motors[other]._abort_ramp = True
+
+        if active_name != "gripper" and self.gripper.is_active() and self.gripper.clamp_holding and self.angles.get("gripper", 0) > 2:
+            out_tick = self.gripper._compute_pwm_tick(self.gripper.position, extra_hold_ticks=self.gripper.grip_hold_ticks)
+            self.gripper._send_pwm(out_tick)
 
     def set_servo_angle(self, servo_name, angle, seconds=0.0):
         """
@@ -865,13 +869,20 @@ class RoboticArmDriver:
                     if d == 0:
                         continue
                     if now - jog["last_time"] > 0.30:
+                        prev_d = d
                         jog["direction"] = 0
-                        # Stop incrementing angle but keep holding exact current position so arm never drops!
                         m_stop = self.motors[name]
                         m_stop._abort_ramp = True
-                        m_stop.clamp_holding = False
+                        if name == "gripper" and prev_d > 0 and self.angles["gripper"] > 2:
+                            m_stop.clamp_holding = True
+                            extra = m_stop.grip_hold_ticks
+                        elif name == "gripper" and prev_d < 0:
+                            m_stop.clamp_holding = False
+                            extra = 0
+                        else:
+                            extra = m_stop.grip_hold_ticks if (name == "gripper" and m_stop.clamp_holding and self.angles["gripper"] > 2) else 0
                         if m_stop.is_active():
-                            m_stop._send_pwm(m_stop._compute_pwm_tick(m_stop.position, extra_hold_ticks=0))
+                            m_stop._send_pwm(m_stop._compute_pwm_tick(m_stop.position, extra_hold_ticks=extra))
                         continue
 
                     m = self.motors[name]
