@@ -20,7 +20,8 @@ $ItemsToPush = @(
     "test_camera_ultrasonic.py",
     "robot",
     "backend",
-    "static"
+    "static",
+    "templates"
 )
 
 # 1. Nen code sach (bo qua __pycache__ va *.pyc)
@@ -41,9 +42,10 @@ try {
 
     # 3. Giai nen vao thu muc $PiDir tren Pi va xoa file tam
     Write-Host "[3/3] Dang giai nen vao $PiDir tren Raspberry Pi..." -ForegroundColor Cyan
-    $RemoteCmd = "mkdir -p $PiDir && tar -xzf /tmp/$ArchiveName -C $PiDir && rm -f /tmp/$ArchiveName"
+    $RemoteCmd = "mkdir -p $PiDir && tar --warning=no-unknown-keyword -xzf /tmp/$ArchiveName -C $PiDir && rm -f /tmp/$ArchiveName $PiDir/robot/models/yolov8n.onnx"
     if ($RestartServer) {
-        $RemoteCmd += " && pkill -f 'python3 app.py' || true; cd $PiDir && nohup python3 app.py > robot.log 2>&1 &"
+        # Dung [p]ython3 de pkill -f KHONG tu giet chinh phien SSH nay!
+        $RemoteCmd += " && (pkill -f '[p]ython3 app.py' || true) && sleep 1 && cd $PiDir && nohup python3 app.py </dev/null > robot.log 2>&1 &"
     }
     & ssh "$PiUser@$PiIP" $RemoteCmd
     if ($LASTEXITCODE -ne 0) {
@@ -59,5 +61,5 @@ if ($RestartServer) {
     Write-Host "Server da duoc khoi dong lai nen (xem log: ssh $PiUser@$PiIP `"tail -f $PiDir/robot.log`")." -ForegroundColor Cyan
 } else {
     Write-Host "Chay lenh sau de khoi dong lai server tren Pi:" -ForegroundColor Cyan
-    Write-Host "  ssh $PiUser@$PiIP `"pkill -f app.py; cd $PiDir && python3 app.py`"" -ForegroundColor White
+    Write-Host "  ssh $PiUser@$PiIP `"pkill -f '[p]ython3 app.py' || true; cd $PiDir && python3 app.py`"" -ForegroundColor White
 }
